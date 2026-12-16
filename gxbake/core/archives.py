@@ -1,4 +1,4 @@
-"""Game archives: Quake/GoldSrc PACK (.pak), Source VPK (v1/v2), PK3/ZIP, Panda3D multifiles (.mf) and Final Fantasy VII LGP.
+"""Game archives: Quake/GoldSrc PACK (.pak), Source VPK (v1/v2), PK3/ZIP, Panda3D multifiles (.mf), Final Fantasy VII LGP and VBF (see vbf.py).
 
 Game content usually ships inside these, so `gxbake extract` unpacks them to
 a folder that `gxbake convert` (or the app) can then take. The Quake palette
@@ -13,7 +13,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-ARCHIVE_EXTENSIONS = {".pak", ".vpk", ".pk3", ".pk4", ".zip", ".mf", ".lgp"}
+ARCHIVE_EXTENSIONS = {".pak", ".vpk", ".pk3", ".pk4", ".zip", ".mf", ".lgp", ".vbf"}
 LGP_CREATORS = (b"\0\0SQUARESOFT", b"FICEDULA-LGP")
 VPK_SIGNATURE = 0x55AA1234
 MF_MAGIC = b"pmf\0\n\r"
@@ -152,6 +152,13 @@ def _lgp_members(path: Path) -> list[Member]:
 	return out
 
 
+def _vbf_members(path: Path) -> list[Member]:
+	from . import vbf
+
+	arc = vbf.read(path)
+	return [Member(e.path, e.size, (lambda e=e: vbf.read_entry(arc, e))) for e in arc.entries]
+
+
 def _zip_members(path: Path) -> list[Member]:
 	zf = zipfile.ZipFile(path)
 	return [Member(i.filename, i.file_size, (lambda n=i.filename: zf.read(n)))
@@ -241,11 +248,13 @@ def members(path: Path) -> list[Member]:
 				return _mf_members(path)
 	if head == b"PACK":
 		return _pak_members(path)
+	if head == b"SRYK":
+		return _vbf_members(path)
 	if head == struct.pack("<I", VPK_SIGNATURE):
 		return _vpk_members(path)
 	if head[:2] == b"PK":
 		return _zip_members(path)
-	raise ValueError(f"{path.name}: not a PAK, VPK, PK3/ZIP or LGP archive, or a Panda3D multifile")
+	raise ValueError(f"{path.name}: not a PAK, VPK, PK3/ZIP, LGP or VBF archive, or a Panda3D multifile")
 
 
 def read_member(path: Path, name: str) -> bytes | None:

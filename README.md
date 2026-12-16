@@ -206,7 +206,9 @@ Not converted yet: Source 2 lightmaps and light probes, water volumes, decals an
 
 Without the palette files, a greyscale ramp is used and the asset warns. Neither palette is shipped with GxBake, since both are game data.
 
-**Archives.** Game data usually sits in `.pak`, `.vpk`, `.pk3` or (Panda3D) `.mf` files. `gxbake extract pak0.pak -o unpacked` unpacks one (`--match 'models/*'` to pick), then convert the folder. For Source, pass the `_dir.vpk`; its numbered `_000.vpk` chunks are read from beside it.
+**Archives.** Game data usually sits in `.pak`, `.vpk`, `.pk3` or (Panda3D) `.mf` files. `gxbake extract pak0.pak -o unpacked` unpacks one (`--match 'models/*'` to pick), then convert the folder. For Source, pass the `_dir.vpk`; its numbered `_000.vpk` chunks are read from beside it. `.lgp` and `.vbf` archives unpack the same way.
+
+**VBF archives** (the `SRYK` format) have their own command, a port of [vbf-fs](https://github.com/michivi/vbf-fs): `gxbake vbf dump` (header and per-file sizes; `-f tsv` or `-f json`), `tree`, `extract ARCHIVE PATH [-o OUT] [--skip N] [--length N] [--raw]`, `unpack ARCHIVE [-o DIR] [--match GLOB]` and `pack ARCHIVE FILES_OR_FOLDERS... [--base DIR]`. Each 64 KiB block is zlib-compressed and kept compressed only when that is smaller, and the header carries the MD5 of every path plus its own MD5 at the end of the file, which `dump` checks (`--no-verify` reads an archive whose header checksum is off). Packing writes files in path-hash order (`--keep-order` keeps the order given, as vbf-fs does); unpacking a GxBake archive and packing the folder again with `--base` gives the same bytes. Entries stream block by block, so large archives do not have to fit in memory.
 ## ROSE Online models
 
 GxBake reads ROSE Online's own formats directly (Assimp knows none of them): ZMS meshes, ZMD skeletons, ZMO motions, ZSC object lists and LIST_NPC.CHR character lists, plus DDS textures through Pillow. Point it at an extracted client tree (the folder that holds `3DDATA`) or at single files:
@@ -307,7 +309,7 @@ pip install -e ".[dev]"
 pyinstaller packaging/gxbake.spec    # → dist/GxBake (GxBake.exe on Windows, GxBake.app on macOS)
 ```
 
-The executable opens the app when run with no arguments or with file paths. With a subcommand (`convert`, `inspect`, `validate`, `budget`, `fit`, `sfx`, `disc`, `slim`, `pack`, `sky`, `extract`, `formats`, `decode`) it runs as the CLI. The `build` GitHub workflow runs the tests and builds the executable for Linux, Windows and macOS on every push.
+The executable opens the app when run with no arguments or with file paths. With a subcommand (`convert`, `inspect`, `validate`, `budget`, `fit`, `sfx`, `disc`, `slim`, `pack`, `sky`, `extract`, `vbf`, `formats`, `decode`) it runs as the CLI. The `build` GitHub workflow runs the tests and builds the executable for Linux, Windows and macOS on every push.
 
 ## Layout
 
