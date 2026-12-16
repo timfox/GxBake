@@ -625,13 +625,10 @@ def describe(imp: Imposter) -> dict:
 
 def sprite(imp: Imposter) -> bytes:
 	"""The first ring of frames as a GoldSrc upright sprite (the game picks the frame by angle)."""
-	from .particles import sprite_bytes
+	from .particles import SPR_VP_PARALLEL_UPRIGHT, sprite_bytes
 
 	frames = imp.frames()[:imp.yaws] if imp.layout == "ring" else imp.frames()
-	data, _fmt = sprite_bytes(frames, False, max(imp.frame_w, imp.frame_h))
-	b = bytearray(data)
-	struct.pack_into("<i", b, 8, 0)	# SPR_VP_PARALLEL_UPRIGHT
-	return bytes(b)
+	return sprite_bytes(frames, False, max(imp.frame_w, imp.frame_h), SPR_VP_PARALLEL_UPRIGHT)[0]
 
 
 def write_json(imp: Imposter, path: Path) -> None:

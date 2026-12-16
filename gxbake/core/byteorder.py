@@ -69,7 +69,7 @@ LE_SPEC_WRITERS: dict[str, str] = {
 FORMATS: dict[str, str] = {
 	".gct": BIG, ".gsk": BIG, ".gsv": BIG, ".gcam": BIG, ".gclm": BIG, ".gxm": BIG,
 	".tpl": BIG, ".bti": BIG, ".thp": BIG, ".dsp": BIG, ".yaz0": BIG, ".szs": BIG, ".cmp": BIG,
-	".gcvid": BIG, ".gcpcm": BIG,
+	".gcvid": BIG, ".gcpcm": BIG, ".gcflare": BIG, ".gcimp": BIG,
 	".mdl": LITTLE_SPEC, ".bsp": LITTLE_SPEC, ".spr": LITTLE_SPEC, ".wad": LITTLE_SPEC,
 	".wav": LITTLE_SPEC, ".lmp": LITTLE_SPEC,
 }
@@ -274,6 +274,8 @@ CHECKS: dict[str, Callable[[bytes], str | None]] = {
 	".szs": _yaz0,
 	".gcvid": _gcvid,
 	".gcpcm": _gcpcm,
+	".gcflare": _versioned(b"GCFL", 4, 1),
+	".gcimp": _versioned(b"GCIM", 4, 1),
 }
 
 

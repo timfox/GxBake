@@ -410,3 +410,13 @@ def test_c_imposter_draw_and_reject(c_bins, tmp_path):
 	assert out[0] == "Begin 128 0 4" and out[-1] == "End" and sum(r.startswith("Position") for r in out) == 4
 	path.write_bytes(imposter.to_bytes(imp)[:20])
 	assert subprocess.run([str(c_bins["gc_imposter"][0]), "info", path]).returncode == 1
+
+
+def test_layout_files_pass_the_byte_order_check():
+	from gxbake.core import byteorder
+
+	imp = imposter.bake(_quad_mesh(), "ring", 4, frame=16)
+	for name, data in (("a.gcflare", flare.to_bytes(flare.preset("sun"))), ("a.gcimp", imposter.to_bytes(imp))):
+		assert byteorder.check_bytes(name, data).ok, name
+		swapped = data[:4] + data[5:3:-1] + data[6:]
+		assert not byteorder.check_bytes(name, swapped).ok, name
