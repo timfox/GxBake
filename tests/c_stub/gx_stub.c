@@ -28,3 +28,8 @@ void GX_SetAlphaCompare( u8 c0, u8 r0, u8 o, u8 c1, u8 r1 ) { printf( "SetAlphaC
 void GX_SetZCompLoc( u8 b ) { printf( "SetZCompLoc %d\n", b ); }
 void GX_SetBlendMode( u8 t, u8 s, u8 d, u8 o ) { printf( "SetBlendMode %d %d %d %d\n", t, s, d, o ); }
 void GX_LoadProjectionMtx( f32 m[4][4], u8 t ) { printf( "LoadProjectionMtx %d %g %g %g %g %g\n", t, m[0][0], m[1][1], m[2][2], m[2][3], m[3][2] ); }
+void GX_Begin( u8 prim, u8 fmt, u16 n ) { printf( "Begin %d %d %d\n", prim, fmt, n ); }
+void GX_Position3f32( f32 x, f32 y, f32 z ) { printf( "Position %.3f %.3f %.3f\n", x, y, z ); }
+void GX_Color4u8( u8 r, u8 g, u8 b, u8 a ) { printf( "Color %d %d %d %d\n", r, g, b, a ); }
+void GX_TexCoord2f32( f32 s, f32 t ) { printf( "TexCoord %.4f %.4f\n", s, t ); }
+void GX_End( void ) { printf( "End\n" ); }

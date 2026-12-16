@@ -158,6 +158,16 @@ gxbake hdr lightmaps/ -o build/lm --mode lightmap
 gxbake build --init && gxbake build
 ```
 
+## Procedural assets: starter kit, lens flares, imposters
+
+GxBake also makes assets. `gxbake kit` generates small effects any GameCube-era game can use as they are: glows, sparks, smoke, fire and explosion flipbooks, snowflakes (stylised or grown with Reiter's crystal model), stars and star fields, decals, seamless noise, clouds, caustics and water normals, lighting ramps, a matcap, dither, debug grids and fractals (Mandelbrot, Julia, Burning Ship, Sierpinski, Koch). `gxbake flare` builds lens flares (presets or your own JSON/TOML) as white element textures plus a `.gcflare` placement file that `port/gc_flare.c` turns into screen quads. `gxbake imposter` renders a model from many directions into one atlas plus a `.gcimp` that `port/gc_imposter.c` uses to pick the frame and build the quad, for cheap far LODs. All three are seeded, go through the automatic GX format picker and budgets, work as `[[kit]]`, `[[flare]]` and `[[imposter]]` manifest rules, and have a **Generate** tab in the app. See [docs/procedural.md](docs/procedural.md).
+
+```sh
+gxbake kit @basic fire snowflake:style=lace,variants=4 -o build/fx
+gxbake flare sun anamorphic -o build/flares --preview build/pv
+gxbake imposter props/tree.obj --pitches 0,30 -o build/imp
+```
+
 ## Source, Quake and Quake II formats
 
 These are read by GxBake itself (no Assimp), and each becomes what the GameCube port loads.
@@ -268,6 +278,7 @@ Both read the PC releases. Nothing from either game is in the repository; the te
 - Drag files or a whole gamedir onto the window, or use **Add Files…** / **Add Folder…**.
 - Expand a WAD, BSP, model, texture pack or skybox to preview each texture in it.
 - **Convert Video…** turns any video into `<output>/media/<name>.thp` with the THP settings (see [docs/video.md](docs/video.md)).
+- **Generate…** (the **Generate** tab) previews and writes procedural kit assets, lens flares and imposters under `<output>/procedural/` (see [docs/procedural.md](docs/procedural.md)).
 - **Add Skybox…** makes the six sky sides from a panorama, cubemap cross or strip, photo, or six face images (see [Skies from panoramas](#skies-from-panoramas)).
 - The middle panes show the source next to the decoded GameCube result, with PSNR and byte counts in the **Inspector** tab.
 ## USD import (FreeUSD)

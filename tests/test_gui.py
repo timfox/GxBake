@@ -159,3 +159,35 @@ def test_video_settings_and_button():
 	assert "*.thp" in FILE_FILTER and "*.bik" in FILE_FILTER
 	w.close()
 	app.processEvents()
+
+
+def test_generate_tab(tmp_path):
+	from gxbake.gui.main_window import MainWindow
+
+	app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+	w = MainWindow()
+	w.qsettings.clear()
+	w.out_edit.setText(str(tmp_path / "out"))
+	gp = w.generate_panel
+
+	def pump(cond, timeout=30):
+		end = time.time() + timeout
+		while time.time() < end and not cond():
+			app.processEvents()
+			time.sleep(0.01)
+		return cond()
+
+	gp.k_asset.setCurrentIndex(gp.k_asset.findData("snowflake"))
+	gp.k_params.setText("style=random,variants=2")
+	gp.preview()
+	assert pump(lambda: w.preview_title.text().startswith("kit: snowflake") and gp.status.text() == ""), gp.status.text()
+	assert w.inspector_form.rowCount() > 0
+	gp.kind.setCurrentIndex(gp.kind.findData("flare"))
+	gp.make()
+	assert pump(lambda: gp.status.text().startswith("wrote")), gp.status.text()
+	assert (tmp_path / "out/procedural/flare/sun.gcflare").is_file()
+	gp.kind.setCurrentIndex(gp.kind.findData("imposter"))
+	gp.i_frame.setCurrentText("32")
+	gp.preview()
+	assert pump(lambda: w.preview_title.text().startswith("imposter:") and gp.status.text() == ""), gp.status.text()
+	w.close()

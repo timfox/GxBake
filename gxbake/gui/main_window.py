@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..core import audit, imageformats, images, media, models, panda, rose
 from ..core.project import CONVERTIBLE, Asset, Kind, Project, Settings
+from .generate import GeneratePanel
 from .widgets import ImagePane, Task
 
 ASSET_ROLE = Qt.ItemDataRole.UserRole
@@ -517,6 +518,9 @@ class MainWindow(QMainWindow):
 		self.a_lumps = act("Extract Lumps", self.extract_lumps, None,
 			"Write the selected maps' and baked map files' lumps, entities, sorted references, "
 			".gcmeta, materials and lightmap pages to <output>/lumps/")
+		self.a_generate = act("Generate…", self.show_generate, None,
+			"Procedural assets any GameCube-era game can use: glows, smoke, fire, snowflakes, stars, decals, "
+			"noise, ramps and fractals; lens flares; imposters of models")
 		tb.addSeparator()
 		tb.addWidget(QLabel(" Output: "))
 		self.out_edit = QLineEdit(self.qsettings.value("output_dir", str(Path.home() / "gxbake-out")))
@@ -578,6 +582,12 @@ class MainWindow(QMainWindow):
 		set_scroll.setWidget(self.settings_panel)
 		set_scroll.setWidgetResizable(True)
 		tabs.addTab(set_scroll, "Settings")
+		self.generate_panel = GeneratePanel(self)
+		gen_scroll = QScrollArea()
+		gen_scroll.setWidget(self.generate_panel)
+		gen_scroll.setWidgetResizable(True)
+		self.side_tabs = tabs
+		self.generate_index = tabs.addTab(gen_scroll, "Generate")
 		split.addWidget(tabs)
 
 		split.setSizes([460, 680, 340])
@@ -833,6 +843,21 @@ class MainWindow(QMainWindow):
 			section("Outputs")
 			for o in asset.outputs:
 				self._info_row(o.rel, audit.human_bytes(o.size))
+
+	# -- generate tab (GeneratePanel host) ----------------------------------------------
+
+	def show_generate(self):
+		self.side_tabs.setCurrentIndex(self.generate_index)
+		self.generate_panel.preview()
+
+	def show_procedural(self, pv):
+		self._show_preview(pv)
+
+	def output_dir(self) -> str:
+		return self.out_edit.text()
+
+	def written_done(self, g):
+		self.statusBar().showMessage(f"generated {sum(len(r.written) for r in g.units)} files", 5000)
 
 	def _info_row(self, k, v):
 		val = QLabel(str(v))

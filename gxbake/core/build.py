@@ -86,7 +86,7 @@ from .budget import parse_size
 
 STATE_FILE = ".gxbake-build.json"
 CONTAINERS = ("tpl", "bti", "gct")
-RULE_KINDS = ("textures", "pbr", "hdr", "sphere", "sky", "camera", "gi", "intro")
+RULE_KINDS = ("textures", "pbr", "hdr", "sphere", "sky", "camera", "gi", "intro", "kit", "flare", "imposter")
 GI_BUDGET = "800K"	# the port's lightmap atlas window (vid_gamecube.c GC_PackCapLightmapAtlas)
 
 
@@ -542,8 +542,27 @@ def intro_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path
 		info={"clips": [str(f) for f in files]})]
 
 
+def kit_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	from .procrules import kit_units as make
+
+	return make(rule, root, out, defaults, preview)
+
+
+def flare_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	from .procrules import flare_units as make
+
+	return make(rule, root, out, defaults, preview)
+
+
+def imposter_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	from .procrules import imposter_units as make
+
+	return make(rule, root, out, defaults, preview)
+
+
 BUILDERS = {"textures": texture_units, "pbr": pbr_units, "hdr": hdr_units, "sphere": sphere_units, "sky": sky_units,
-	"camera": camera_units, "gi": gi_units, "intro": intro_units}
+	"camera": camera_units, "gi": gi_units, "intro": intro_units, "kit": kit_units, "flare": flare_units,
+	"imposter": imposter_units}
 
 
 # -- placing and writing ------------------------------------------------------------------------------
@@ -768,4 +787,20 @@ container = "tpl"    # tpl | bti | gct
 # ao = 0.5
 # budget = "800K"      # per map (the port's lightmap window)
 # texlights = { "~light1" = "255 255 220 800" }
+
+# [[kit]]              # procedural starter assets: one kit.tpl + kit.h + kit.kit.json (gxbake kit --list)
+# inputs = ["@basic", "snowflake:style=lace,variants=4", "fire"]
+# seed = 1
+# spr = true           # also GoldSrc sprites
+
+# [[flare]]            # lens flares: NAME.tpl + NAME.gcflare (port/gc_flare.c draws them)
+# inputs = ["sun", "anamorphic", "flares/custom.json"]
+# aperture = 6         # ghost polygon sides
+
+# [[imposter]]         # far-LOD billboards: NAME.tpl atlas + NAME.gcimp (port/gc_imposter.c)
+# inputs = ["props/tree*.obj", "tree:3"]
+# layout = "ring"      # ring (upright, yaws x pitches) | octa (hemi-octahedral grid)
+# yaws = 8
+# pitches = [0, 30]
+# frame = 64
 '''
