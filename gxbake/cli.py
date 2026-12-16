@@ -700,6 +700,43 @@ def _video(args) -> int:
 	return 1 if failed else 0
 
 
+def _intro(args) -> int:
+	from .core import intro
+
+	gamedir = Path(args.output)
+	if args.off:
+		path = intro.write_playlist(gamedir, [])
+		print(f"{path}: empty, the intro is off and the menu opens at boot")
+		return 0
+	if args.list:
+		names = intro.read_playlist(gamedir)
+		for i, n in enumerate(names, 1):
+			media_dir = gamedir / "media"
+			have = [ext for ext in ("avi", "gcvid", "gcpcm") if (media_dir / f"{n}.{ext}").is_file()]
+			print(f"{i}. media/{n}.avi  [{', '.join(have) or 'MISSING'}]")
+		if not names:
+			print("no startup clips listed" + ("" if (gamedir / "media" / intro.PLAYLIST).is_file() else " (no playlist: the engine falls back to sierra/valve)"))
+		return 0
+	if not args.inputs:
+		print("error: give clips to bake, or --list / --off", file=sys.stderr)
+		return 1
+	width, height = args.size
+	quiet = (lambda m: None) if args.json else print
+	try:
+		res = intro.build([Path(p) for p in args.inputs], gamedir, names=args.name, width=width, height=height,
+			fps=args.fps, audio=not args.no_audio, append=args.append, log=quiet)
+	except (OSError, ValueError) as exc:
+		print(f"error: {exc}", file=sys.stderr)
+		return 1
+	if args.json:
+		print(json.dumps(res.as_dict(), indent=1))
+		return 0
+	for c in res.clips:
+		print(f"{c.name}: {c.frames} frames, {audit.human_bytes(c.bytes)}{'' if c.audio else ', no audio'}")
+	print(f"{res.playlist}: {len(intro.read_playlist(gamedir))} clip(s) in order")
+	return 0
+
+
 def _yaz0(args) -> int:
 	from .core import yaz0
 
@@ -1626,6 +1663,21 @@ def build_parser() -> argparse.ArgumentParser:
 	v.add_argument("--duration", type=float, default=0.0, help="convert this many seconds (0: to the end)")
 	v.add_argument("--json", action="store_true", help="print the results as JSON")
 	v.set_defaults(fn=_video)
+
+	it = sub.add_parser("intro", help="startup bumpers: clips to .gcvid + .gcpcm, listed in order in media/StartupVids.txt")
+	it.add_argument("inputs", nargs="*", help="clips in play order (any video FFmpeg reads)")
+	it.add_argument("-o", "--output", required=True, help="the game folder (writes into its media/)")
+	it.add_argument("--name", action="append", metavar="NAME",
+		help="playlist name for each clip, in order (default: the file's stem, lower case)")
+	it.add_argument("--size", type=_wh, default="320x240", metavar="WxH",
+		help="frame size, multiples of 8, at most 320x240 (what the port uploads)")
+	it.add_argument("--fps", type=int, default=15, help="frame rate the clip is resampled to")
+	it.add_argument("--no-audio", action="store_true", help="skip the .gcpcm sound track")
+	it.add_argument("--append", action="store_true", help="add to the clips already listed instead of replacing them")
+	it.add_argument("--list", action="store_true", help="show the playlist and which files each entry has")
+	it.add_argument("--off", action="store_true", help="write an empty playlist: no intro, straight to the menu")
+	it.add_argument("--json", action="store_true", help="print the results as JSON")
+	it.set_defaults(fn=_intro)
 
 	_add_pack_parser(sub)
 	_add_auto_parsers(sub)
