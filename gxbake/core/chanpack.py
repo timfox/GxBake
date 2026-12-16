@@ -393,6 +393,84 @@ def _partitions(items: list[str], max_block: int):
 				yield [block, *tail]
 
 
+CUTOUT_NAMES = ("alpha", "opacity", "cutout")
+
+
+def load_channel(name: str, spec: str, min_db: float = 40.0, remap: bool = True, root=None) -> Channel:
+	"""A channel from "IMAGE[:r|g|b|a][:invert][@DB]" (no component: the image's luma)."""
+	from pathlib import Path
+
+	from .images import load_rgba
+
+	db = min_db
+	if "@" in spec:
+		spec, d = spec.rsplit("@", 1)
+		db = float(d)
+	parts = spec.split(":")
+	path, comp, invert = Path(parts[0]), None, False
+	if root is not None and not path.is_absolute():
+		path = Path(root) / path
+	for x in parts[1:]:
+		if x.lower() in ("r", "g", "b", "a"):
+			comp = "rgba".index(x.lower())
+		elif x.lower() == "invert":
+			invert = True
+		elif x:
+			raise ValueError(f"'{spec}': unknown option '{x}' (use :r :g :b :a :invert @DB)")
+	rgba = load_rgba(path).astype(np.float32) / 255
+	v = rgba[..., comp] if comp is not None else rgba[..., :3] @ np.array([0.299, 0.587, 0.114], np.float32)
+	if invert:
+		v = 1 - v
+	return Channel(name, v, db, remap, cutout=name.lower() in CUTOUT_NAMES)
+
+
+# a PBR set's channels → what chanpack stores (name, invert); roughness is kept as gloss
+SET_CHANNELS = {"ao": ("ao", False), "roughness": ("gloss", True), "gloss": ("gloss", False),
+	"metallic": ("metal", False), "height": ("height", False), "opacity": ("alpha", False),
+	"specular": ("spec", False)}
+
+
+def from_set(chans: dict, min_db: float = 40.0, remap: bool = True) -> "tuple[np.ndarray | None, list[Channel]]":
+	"""A material set as pbr.find_sets groups it ({channel: path}) → (colour map, scalar channels).
+	Packed maps (ORM, RMA, Unity mask maps) are split; normal and emissive maps are left out."""
+	from pathlib import Path
+
+	from .images import load_rgba
+	from .pbr import PACKED
+
+	base = load_rgba(Path(chans["albedo"]))[..., :3] if "albedo" in chans else None
+	got: dict[str, Channel] = {}
+	for key, path in chans.items():
+		if key in PACKED:
+			rgba = load_rgba(Path(path)).astype(np.float32) / 255
+			for ch, (comp, inv) in PACKED[key].items():
+				name, inv2 = SET_CHANNELS[ch]
+				v = rgba[..., comp]
+				if inv != inv2:
+					v = 1 - v
+				got.setdefault(name, Channel(name, v, min_db, remap, cutout=name in CUTOUT_NAMES))
+		elif key in SET_CHANNELS:
+			name, inv = SET_CHANNELS[key]
+			c = load_channel(name, str(path) + (":invert" if inv else ""), min_db, remap)
+			got[name] = c
+	out = list(got.values())
+	if base is not None:
+		fit_to(out, base.shape[1], base.shape[0])
+	elif out:
+		h, w = out[0].data.shape
+		fit_to(out, w, h)
+	return base, out
+
+
+def fit_to(channels: list[Channel], w: int, h: int) -> None:
+	"""Resize every channel to w×h (bilinear) in place."""
+	from PIL import Image
+
+	for c in channels:
+		if c.data.shape != (h, w):
+			c.data = np.asarray(Image.fromarray(np.asarray(c.data, np.float32)).resize((w, h), Image.Resampling.BILINEAR))
+
+
 def pack(channels: list[Channel], base: "np.ndarray | None" = None, base_db: float = 38.0, name: str = "mat",
 		max_group: int = 4) -> PackResult:
 	return Packer(channels, base, base_db, name).pack(max_group)

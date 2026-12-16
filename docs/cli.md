@@ -570,14 +570,15 @@ gxbake dl paths [paths ...] [--output OUTPUT] [--pos-tol UNITS] [--uv-tol TEXELS
 Pack AO/gloss/height/mask maps (and a colour map) into the fewest GX texture bytes.
 
 ```
-gxbake chanpack NAME=IMAGE[:r|g|b|a][:invert][@DB] [NAME=IMAGE[:r|g|b|a][:invert][@DB] ...] [--base
-    IMAGE] [--db DB] [--base-db BASE_DB] [--no-remap] [--name NAME] [--output OUTPUT] [--json]
+gxbake chanpack [NAME=IMAGE[:r|g|b|a][:invert][@DB] ...] [--base IMAGE] [--material PATH] [--db DB]
+    [--base-db BASE_DB] [--no-remap] [--name NAME] [--output OUTPUT] [--json]
 ```
 
 | Argument | Default | Description |
 | --- | --- | --- |
 | `NAME=IMAGE[:r|g|b|a][:invert][@DB]` … |  | a single-channel map: its name, the image, optionally which channel of it, invert, and its own PSNR floor; name it alpha, opacity or cutout when it is the alpha-test mask |
 | `--base IMAGE` |  | the colour map, which may take one channel in its alpha |
+| `--material PATH` |  | find PBR sets by file name (rock_albedo, rock_ao, rock_rough, ORM …) in these files or folders and pack each; with -o, OUT is a folder (repeatable) |
 | `--db DB` | `40.0` | PSNR floor for every channel without its own (default 40) |
 | `--base-db BASE_DB` | `38.0` | PSNR floor for the colour map (default 38) |
 | `--no-remap` |  | store channels as they are, without the TEV range lerp |

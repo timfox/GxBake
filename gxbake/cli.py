@@ -814,50 +814,62 @@ def _dl(args) -> int:
 
 
 def _chanpack_channel(spec: str, default_db: float, remap: bool):
-	import numpy as np
-
 	from .core import chanpack
-	from .core.images import load_rgba
 
 	if "=" not in spec:
 		raise SystemExit(f"'{spec}': use NAME=IMAGE[:r|g|b|a][:invert][@DB]")
 	name, rest = spec.split("=", 1)
-	db = default_db
-	if "@" in rest:
-		rest, d = rest.rsplit("@", 1)
-		db = float(d)
-	parts = rest.split(":")
-	path, comp, invert = parts[0], None, False
-	for x in parts[1:]:
-		if x.lower() in ("r", "g", "b", "a"):
-			comp = "rgba".index(x.lower())
-		elif x.lower() == "invert":
-			invert = True
-		elif x:
-			raise SystemExit(f"'{spec}': unknown option '{x}'")
-	rgba = load_rgba(Path(path)).astype(np.float32) / 255
-	v = rgba[..., comp] if comp is not None else rgba[..., :3] @ np.array([0.299, 0.587, 0.114], np.float32)
-	if invert:
-		v = 1 - v
-	return chanpack.Channel(name, v, db, remap, cutout=name.lower() in ("alpha", "opacity", "cutout"))
+	try:
+		return chanpack.load_channel(name, rest, default_db, remap)
+	except ValueError as exc:
+		raise SystemExit(str(exc)) from exc
+
+
+def _chanpack_sets(args) -> int:
+	from .core import chanpack, pbr
+
+	sets = pbr.find_sets([Path(p) for p in args.material])
+	if not sets:
+		print("chanpack: no material sets found (files are grouped by name: rock_albedo.png, rock_ao.png …)",
+			file=sys.stderr)
+		return 1
+	rows, rc = {}, 0
+	for name, chans in sets.items():
+		base, maps = chanpack.from_set(chans, args.db, not args.no_remap)
+		if not maps:
+			continue
+		try:
+			res = chanpack.pack(maps, base, args.base_db, name[:24])
+		except ValueError as exc:
+			print(f"{name}: {exc}", file=sys.stderr)
+			rc = 1
+			continue
+		rows[name] = res.manifest()
+		if not args.json:
+			print(f"{name}: {res.best.describe()}  {res.best.bytes:,} B (separate maps {res.separate.bytes:,} B)")
+		if args.output:
+			out = Path(args.output)
+			out.mkdir(parents=True, exist_ok=True)
+			(out / f"{name}.tpl").write_bytes(chanpack.to_tpl(res))
+			(out / f"{name}.json").write_text(chanpack.manifest_json(res))
+	if args.json:
+		print(json.dumps(rows, indent=2))
+	return rc
 
 
 def _chanpack(args) -> int:
-	import numpy as np
-
 	from .core import chanpack
 	from .core.images import load_rgba
 
+	if args.material:
+		return _chanpack_sets(args)
+	if not args.channels:
+		raise SystemExit("chanpack: give NAME=IMAGE channels, or --material")
 	chans = [_chanpack_channel(s, args.db, not args.no_remap) for s in args.channels]
 	base = load_rgba(Path(args.base)) if args.base else None
 	name = args.name or Path(args.base or args.channels[0].split("=", 1)[1].split(":")[0]).stem
 	if base is not None:
-		h, w = base.shape[:2]
-		for c in chans:
-			if c.data.shape != (h, w):
-				from PIL import Image
-
-				c.data = np.asarray(Image.fromarray(c.data.astype(np.float32)).resize((w, h), Image.Resampling.BILINEAR))
+		chanpack.fit_to(chans, base.shape[1], base.shape[0])
 	try:
 		res = chanpack.pack(chans, base, args.base_db, name[:24])
 	except ValueError as exc:
@@ -1890,10 +1902,13 @@ def build_parser() -> argparse.ArgumentParser:
 	dl.set_defaults(fn=_dl)
 
 	cp = sub.add_parser("chanpack", help="pack AO/gloss/height/mask maps (and a colour map) into the fewest GX texture bytes")
-	cp.add_argument("channels", nargs="+", metavar="NAME=IMAGE[:r|g|b|a][:invert][@DB]",
+	cp.add_argument("channels", nargs="*", metavar="NAME=IMAGE[:r|g|b|a][:invert][@DB]",
 		help="a single-channel map: its name, the image, optionally which channel of it, invert, and its own PSNR floor; "
 		"name it alpha, opacity or cutout when it is the alpha-test mask")
 	cp.add_argument("--base", metavar="IMAGE", help="the colour map, which may take one channel in its alpha")
+	cp.add_argument("--material", action="append", metavar="PATH",
+		help="find PBR sets by file name (rock_albedo, rock_ao, rock_rough, ORM …) in these files or folders and "
+		"pack each; with -o, OUT is a folder")
 	cp.add_argument("--db", type=float, default=40.0, help="PSNR floor for every channel without its own (default 40)")
 	cp.add_argument("--base-db", type=float, default=38.0, help="PSNR floor for the colour map (default 38)")
 	cp.add_argument("--no-remap", action="store_true", help="store channels as they are, without the TEV range lerp")

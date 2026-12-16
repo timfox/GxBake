@@ -275,3 +275,38 @@ def test_c_setup_issues_the_vertex_format(dl_harness, tmp_path):
 	assert "SetArray 9 3" in out or "SetArray 9 6" in out
 	assert "SetChanMatColor" in out	# white on every vertex: a material colour, no CLR0 in the list
 	assert f"CallDispList {p.batches[0][1].__len__()}" in out
+
+
+def test_build_rules_chanpack_and_dl(tmp_path):
+	from PIL import Image
+
+	from gxbake.core import build
+
+	mats = tmp_path / "materials"
+	mats.mkdir()
+	Image.fromarray(colour()).save(mats / "rock_albedo.png")
+	Image.fromarray((180 + 75 * smooth(64, 64, 11)).astype(np.uint8)).save(mats / "rock_ao.png")
+	Image.fromarray(np.zeros((64, 64), np.uint8)).save(mats / "rock_metal.png")
+	(tmp_path / "gc_studio").mkdir()
+	(tmp_path / "gc_studio/guy.mdl").write_bytes(animated_model())
+	(tmp_path / "gxbake.toml").write_text('''
+[build]
+output = "out"
+[[chanpack]]
+inputs = ["materials/*_albedo.png"]
+strip = "_albedo"
+channels = { ao = "{name}_ao.png", metal = "{name}_metal.png", gloss = "{name}_missing.png" }
+base_db = 30
+[[dl]]
+inputs = ["gc_studio/*.mdl"]
+''')
+	build.build(tmp_path / "gxbake.toml")
+	man = (tmp_path / "out/rock.json").read_text()
+	assert '"metal"' in man and '"ao"' in man and '"gloss"' not in man
+	assert tpl.read_tpl((tmp_path / "out/rock.tpl").read_bytes())
+	assert (tmp_path / "out/guy.gxdl").read_bytes()[:4] == b"GXDL"
+	assert build.build(tmp_path / "gxbake.toml").groups["shared"].skipped	# incremental
+	(mats / "rock_ao.png").touch()	# a channel map changed: the rule runs again
+	import os
+	os.utime(mats / "rock_ao.png", ns=(1, 1))
+	assert not build.build(tmp_path / "gxbake.toml").groups["shared"].skipped

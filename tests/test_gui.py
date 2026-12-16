@@ -159,3 +159,33 @@ def test_video_settings_and_button():
 	assert "*.thp" in FILE_FILTER and "*.bik" in FILE_FILTER
 	w.close()
 	app.processEvents()
+
+
+def test_display_lists_and_channel_packing_actions(tmp_path):
+	import numpy as np
+	from PIL import Image
+
+	from gxbake.gui.main_window import MainWindow
+
+	from .test_slim import animated_model
+
+	app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+	mdl = tmp_path / "guy.mdl"
+	mdl.write_bytes(animated_model())
+	mats = tmp_path / "mats"
+	mats.mkdir()
+	y, x = np.mgrid[0:32, 0:32]
+	Image.fromarray(np.dstack([x * 8, y * 8, np.full((32, 32), 90)]).astype(np.uint8)).save(mats / "rock_albedo.png")
+	Image.fromarray((200 + x + y // 2).astype(np.uint8)).save(mats / "rock_ao.png")
+	w = MainWindow()
+	w.qsettings.clear()
+	w.out_edit.setText(str(tmp_path / "out"))
+	w.add_paths([str(mdl)])
+	w.tree.setCurrentItem(w.tree.topLevelItem(0))
+	app.processEvents()
+	assert w.a_dl.isEnabled()
+	w.build_display_lists()
+	assert (tmp_path / "out/gc_dl/guy.gxdl").read_bytes()[:4] == b"GXDL", w.log_view.toPlainText()
+	w.pack_channels(str(mats))
+	assert (tmp_path / "out/chanpack/rock.tpl").is_file(), w.log_view.toPlainText()
+	w.close()
