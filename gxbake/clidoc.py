@@ -31,13 +31,17 @@ def _sub(parser: argparse.ArgumentParser):
 	return next((a for a in parser._actions if isinstance(a, argparse._SubParsersAction)), None)
 
 
+def _mv(a: argparse.Action) -> str | None:
+	return " ".join(a.metavar) if isinstance(a.metavar, tuple) else a.metavar
+
+
 def _flags(a: argparse.Action) -> str:
 	if not a.option_strings:
 		name = a.metavar or a.dest
 		return f"`{name}`" + (" …" if a.nargs in ("+", "*") else "")
 	metavar = ""
 	if a.nargs != 0:
-		metavar = " " + (a.metavar or (a.dest.upper() if not a.choices else "{" + ",".join(map(str, a.choices)) + "}"))
+		metavar = " " + (_mv(a) or (a.dest.upper() if not a.choices else "{" + ",".join(map(str, a.choices)) + "}"))
 	return ", ".join(f"`{o}{metavar}`" for o in a.option_strings)
 
 
@@ -69,7 +73,7 @@ def _usage(name: str, parser: argparse.ArgumentParser) -> str:
 		elif a.option_strings:
 			flag = a.option_strings[-1]
 			if a.nargs != 0:
-				flag += " " + (a.metavar or (a.dest.upper() if not a.choices else "{" + ",".join(map(str, a.choices)) + "}"))
+				flag += " " + (_mv(a) or (a.dest.upper() if not a.choices else "{" + ",".join(map(str, a.choices)) + "}"))
 			parts.append(flag if a.required else f"[{flag}]")
 		else:
 			m = a.metavar or a.dest

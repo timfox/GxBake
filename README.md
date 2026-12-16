@@ -97,6 +97,8 @@ It also lists sprites, the sky and the BSP size, anything referenced but not sta
 
 `gxbake squeeze <staged gamedir>` measures optional packing techniques on the real files: detail-aware mip trimming, optimal and deadband animation runs, animation keyframe fitting, indexed (CI4/CI8 + TLUT, k-means CI4) skins, DSP ADPCM sound, s16 vertices, CMPR lightmaps, duplicate textures, Yaz0 (plain and with CMPR byte splitting) and deflate. It prints bytes before and after per memory window. `-o OUT` writes the ones the port reads today, `--emit` also writes the formats that need port support, `--only`/`--skip` pick techniques, and `--preset lossless|balanced|max` sets the quality floor. See [docs/packing.md](docs/packing.md) for the numbers on sample assets, the ranking and what the port must add.
 
+`gxbake dl` packs static studio models as GX display lists with each attribute in its own mode (const, direct, index8, index16) and the smallest type and fixed-point shift within a tolerance; 45 % smaller than the port's GCsd lists on the sample models, with positions 4× more precise. `gxbake chanpack` puts a material's single-channel maps (AO, gloss, height, masks) and its colour map into the fewest GX texture bytes, trying every grouping into I4/IA4/IA8/CMPR/RGB565 containers, stretching narrow ranges for TEV to undo and turning flat maps into konstants (`--material DIR` finds PBR sets by file name, ORM and mask maps included). Both are `[[dl]]` and `[[chanpack]]` rules in `gxbake build` manifests and **Display Lists** / **Pack Channels…** in the app's toolbar.
+
 ### Disc usage
 
 `gxbake disc <staged gamedir>` shows what the tree costs on a disc: every file rounded up to 2 KiB ISO9660 sectors (the disc builder exposes game data through ISO9660), the share of the 1.36 GiB disc, and a breakdown by directory. It also lists byte-identical files, textures stored in more than one `.gct` (same CMPR bytes; each map loads its own pack, so this only costs disc), and files under `models/`, `gc_studio/` and `sound/` that no map names. The game DLL may still precache those, so treat that list as a place to look, and pass `--include` for models you know are needed. `--json` gives the same data.
@@ -273,12 +275,22 @@ Both read the PC releases. Nothing from either game is in the repository; the te
 
 **FFVII.** Unpack `char.lgp` with `gxbake extract char.lgp -o char`, then convert a skeleton. An `.hrc` names its bones and the `.rsd` resources on each; an `.rsd` names the `.p` polygon model and its `.tex` textures. The game picks animations in its field scripts, so name them in a `.ff7mdl` manifest (`{"skeleton": "aaaa.hrc", "animations": ["acfe.a"]}`); the first one also sets the rest pose. `gxbake ff7 aaaa.hrc --anims` lists the `.a` files beside it with the right bone count. Untextured groups keep their vertex colours in a palette skin, and triangles are turned to agree with their normals, since FF7 winds them both ways. Adding the extracted folder lists the skeletons and manifests and leaves out the `.p` parts. Battle models come from `battle.lgp` (`gxbake extract battle.lgp -o battle`): add a `<base>aa` skeleton (Cloud is `rtaa`) and its parts (`rtam`, `rtan`, …), textures (`rtac`, …) and body animations from the `rtda` pack come with it, one sequence per pack slot (`anim00`, `anim01`, …). Settings: **Units per FF7 unit** (2.5, field), **Battle units per FF7 unit** (auto fits each battle model to 72 units tall; set a number to keep a cast in proportion) and **Turn**. Not converted: battle weapons and weapon animations, battle locations, the world map and battle scenes.
 
+## Material maps
+
+`gxbake maps` makes normal, displacement, ambient-occlusion and specular maps from a height picture, or a normal map from four photos lit from above, left, right and below, with every setting of [NormalMap-Online](https://github.com/cpetry/NormalMap-Online) (strength, level, Sobel/Scharr, blur/sharpen, inverts, Z range, AO and specular mean/range/falloff), reimplemented natively; `--exact` matches the web app's output. `gxbake material` goes further from one colour photo: delit albedo, height, normal (five edge detectors), bump, roughness, metallic, AO and specular, with seamless wrap/mirror/replicate edges, make-tileable, and optional local ONNX models (`gxbake[ai]`, no downloads or keys). Both write image files named for `gxbake pbr`, packed textures (normal + AO in alpha, ORM, IA8 normal) and GX TPLs, bake straight into the `pbr` presets, run as `[[maps]]`/`[[material]]` rules in `gxbake build`, and have a **Material Maps…** window with live previews. See [docs/material-maps.md](docs/material-maps.md).
+
+```sh
+gxbake maps bumps/ -o build/maps --gx --pack normal-ao
+gxbake material photos/stone.jpg -o build/mats --preset lit --seamless mirror --make-tileable 0.1
+```
+
 ## The app
 
 - Drag files or a whole gamedir onto the window, or use **Add Files…** / **Add Folder…**.
 - Expand a WAD, BSP, model, texture pack or skybox to preview each texture in it.
 - **Convert Video…** turns any video into `<output>/media/<name>.thp` with the THP settings (see [docs/video.md](docs/video.md)).
 - **Generate…** (the **Generate** tab) previews and writes procedural kit assets, lens flares and imposters under `<output>/procedural/` (see [docs/procedural.md](docs/procedural.md)).
+- **Material Maps…** (Ctrl+M) opens the map generator: drop a height picture, four lit photos or a colour photo, move the sliders, watch the maps and a lit preview update, then export images, packs and TPLs (see [Material maps](#material-maps)).
 - **Add Skybox…** makes the six sky sides from a panorama, cubemap cross or strip, photo, or six face images (see [Skies from panoramas](#skies-from-panoramas)).
 - The middle panes show the source next to the decoded GameCube result, with PSNR and byte counts in the **Inspector** tab.
 ## USD import (FreeUSD)

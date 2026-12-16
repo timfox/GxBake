@@ -28,6 +28,13 @@ void GX_SetAlphaCompare( u8 c0, u8 r0, u8 o, u8 c1, u8 r1 ) { printf( "SetAlphaC
 void GX_SetZCompLoc( u8 b ) { printf( "SetZCompLoc %d\n", b ); }
 void GX_SetBlendMode( u8 t, u8 s, u8 d, u8 o ) { printf( "SetBlendMode %d %d %d %d\n", t, s, d, o ); }
 void GX_LoadProjectionMtx( f32 m[4][4], u8 t ) { printf( "LoadProjectionMtx %d %g %g %g %g %g\n", t, m[0][0], m[1][1], m[2][2], m[2][3], m[3][2] ); }
+void GX_ClearVtxDesc( void ) { printf( "ClearVtxDesc\n" ); }
+void GX_SetVtxDesc( u8 a, u8 t ) { printf( "SetVtxDesc %d %d\n", a, t ); }
+void GX_SetVtxAttrFmt( u8 f, u32 a, u32 t, u32 s, u32 r ) { printf( "SetVtxAttrFmt %d %u %u %u %u\n", f, (unsigned)a, (unsigned)t, (unsigned)s, (unsigned)r ); }
+void GX_SetArray( u32 a, void *p, u8 s ) { (void)p; printf( "SetArray %u %d\n", (unsigned)a, s ); }
+void GX_InvVtxCache( void ) { printf( "InvVtxCache\n" ); }
+void GX_CallDispList( void *l, u32 n ) { (void)l; printf( "CallDispList %u\n", (unsigned)n ); }
+void GX_SetChanMatColor( s32 c, GXColor k ) { printf( "SetChanMatColor %d %d %d %d %d\n", (int)c, k.r, k.g, k.b, k.a ); }
 void GX_Begin( u8 prim, u8 fmt, u16 n ) { printf( "Begin %d %d %d\n", prim, fmt, n ); }
 void GX_Position3f32( f32 x, f32 y, f32 z ) { printf( "Position %.3f %.3f %.3f\n", x, y, z ); }
 void GX_Color4u8( u8 r, u8 g, u8 b, u8 a ) { printf( "Color %d %d %d %d\n", r, g, b, a ); }

@@ -34,6 +34,8 @@ build or CI job.
 | [`lightmaps`](#gxbake-lightmaps) | pick each face's lightmap size by error and pack the atlas |
 | [`gi`](#gxbake-gi) | bake radiosity lightmaps (bounces, sky, emissive textures, AO) into a GoldSrc BSP and GX atlas pages (TPL + .gclm) |
 | [`squeeze`](#gxbake-squeeze) | measure smarter packing on a staged tree, and write what the port reads today |
+| [`dl`](#gxbake-dl) | studio models to GX display lists with the smallest vertex format per attribute (.gxdl) |
+| [`chanpack`](#gxbake-chanpack) | pack AO/gloss/height/mask maps (and a colour map) into the fewest GX texture bytes |
 | [`adpcm`](#gxbake-adpcm) | encode WAV or .gcpcm audio as GameCube DSP ADPCM (.dsp, one per channel) |
 | [`yaz0`](#gxbake-yaz0) | Yaz0-compress files (Nintendo LZ), or decompress with -d |
 | [`sky`](#gxbake-sky) | turn a panorama, cubemap cross/strip, photo or six faces into the port's sky sides |
@@ -42,6 +44,8 @@ build or CI job.
 | [`pack`](#gxbake-pack) | list, extract, build and edit .gct texture packs |
 | [`auto`](#gxbake-auto) | images to GX textures with the format and size picked automatically (TPL/BTI/GCT) |
 | [`pbr`](#gxbake-pbr) | bake PBR material sets (albedo/normal/roughness/metal/AO/height/emissive, glTF) for TEV |
+| [`maps`](#gxbake-maps) | normal, displacement, AO and specular maps from a height picture or four lit photos (NormalMap-Online's maths, native) |
+| [`material`](#gxbake-material) | a full PBR set (albedo, normal, height, roughness, metallic, AO, specular) generated from one photo, optionally baked for GX |
 | [`hdr`](#gxbake-hdr) | EXR/HDR/PFM to tone-mapped textures, overbright lightmaps or GX sphere maps |
 | [`kit`](#gxbake-kit) | procedural starter assets (glows, smoke, fire, snowflakes, stars, decals, noise, ramps, fractals…) as GX textures + C header |
 | [`flare`](#gxbake-flare) | procedural lens flares: element textures + .gcflare layout (port/gc_flare.c) |
@@ -537,8 +541,8 @@ Measure smarter packing on a staged tree, and write what the port reads today.
 
 ```
 gxbake squeeze path [--output OUTPUT] [--emit] [--preset {balanced,lossless,max}] [--min-db MIN_DB]
-    [--anim-tol UNITS] [--anim-fit DEG] [--skin-db SKIN_DB] [--no-yaz0] [--only LIST] [--skip LIST]
-    [--match GLOB] [--json] [--verbose]
+    [--anim-tol UNITS] [--anim-fit DEG] [--skin-db SKIN_DB] [--no-yaz0] [--only LIST] [--dl-pos-tol
+    UNITS] [--skip LIST] [--match GLOB] [--json] [--verbose]
 ```
 
 | Argument | Default | Description |
@@ -552,11 +556,56 @@ gxbake squeeze path [--output OUTPUT] [--emit] [--preset {balanced,lossless,max}
 | `--anim-fit DEG` |  | resample studio animation to the fewest keys within DEG degrees (0 = off; balanced: 0.5) |
 | `--skin-db SKIN_DB` |  | lossy skin formats must stay within this PSNR of RGB565 (balanced: 40) |
 | `--no-yaz0` |  | skip the (slow) Yaz0 estimate (same as --skip yaz0) |
-| `--only LIST` |  | only these techniques, comma-separated: trim, anim, skins, adpcm, verts, lightmaps, yaz0, dedup (repeatable) |
+| `--only LIST` |  | only these techniques, comma-separated: trim, anim, skins, adpcm, verts, lightmaps, yaz0, dedup, dl (repeatable) |
+| `--dl-pos-tol UNITS` |  | display lists: worst position error in model units (default 0.125; the port's GCsd allows 0.5) |
 | `--skip LIST` |  | leave these techniques out (same names as --only) (repeatable) |
 | `--match GLOB` |  | only these relative paths (repeatable) |
 | `--json` |  | print every row as JSON |
 | `-v`, `--verbose` |  | list every file |
+
+## `gxbake dl`
+
+Studio models to GX display lists with the smallest vertex format per attribute (.gxdl).
+
+```
+gxbake dl paths [paths ...] [--output OUTPUT] [--pos-tol UNITS] [--uv-tol TEXELS] [--nrm-tol DEG]
+    [--normals] [--colour] [--no-recentre] [--no-uv-shift] [--direct] [--json]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `paths` … |  | studio .mdl files |
+| `-o OUTPUT`, `--output OUTPUT` |  | write <name>.gxdl here (otherwise a report only) |
+| `--pos-tol UNITS` | `0.125` | worst position error in model units (default 0.125; the port's GCsd uses 0.5) |
+| `--uv-tol TEXELS` | `0.0625` | worst texcoord error (default 1/16) |
+| `--nrm-tol DEG` | `2.0` | worst normal error (default 2; 9 lets the engine's 256-entry octahedral table in) |
+| `--normals` |  | send normals (lit models; GCsd draws unlit) |
+| `--colour` |  | keep a vertex colour (CLR0) |
+| `--no-recentre` |  | keep positions about the model origin |
+| `--no-uv-shift` |  | do not shift texcoords by whole repeats per command (for GX_CLAMP skins) |
+| `--direct` |  | no index arrays: every attribute direct |
+| `--json` |  | print the results as JSON |
+
+## `gxbake chanpack`
+
+Pack AO/gloss/height/mask maps (and a colour map) into the fewest GX texture bytes.
+
+```
+gxbake chanpack [NAME=IMAGE[:r|g|b|a][:invert][@DB] ...] [--base IMAGE] [--material PATH] [--db DB]
+    [--base-db BASE_DB] [--no-remap] [--name NAME] [--output OUTPUT] [--json]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `NAME=IMAGE[:r|g|b|a][:invert][@DB]` … |  | a single-channel map: its name, the image, optionally which channel of it, invert, and its own PSNR floor; name it alpha, opacity or cutout when it is the alpha-test mask |
+| `--base IMAGE` |  | the colour map, which may take one channel in its alpha |
+| `--material PATH` |  | find PBR sets by file name (rock_albedo, rock_ao, rock_rough, ORM …) in these files or folders and pack each; with -o, OUT is a folder (repeatable) |
+| `--db DB` | `40.0` | PSNR floor for every channel without its own (default 40) |
+| `--base-db BASE_DB` | `38.0` | PSNR floor for the colour map (default 38) |
+| `--no-remap` |  | store channels as they are, without the TEV range lerp |
+| `--name NAME` | `` | texture name prefix (default: the colour map's or first map's stem) |
+| `-o OUTPUT`, `--output OUTPUT` |  | write the textures as a TPL (and <name>.json next to it) |
+| `--json` |  | print the manifest as JSON |
 
 ## `gxbake adpcm`
 
@@ -832,6 +881,140 @@ gxbake pbr inputs [inputs ...] --output OUTPUT [--min-db MIN_DB] [--max-edge MAX
 | `--spec-strength SPEC_STRENGTH` |  | prelit highlight strength (default 0.6) |
 | `--gct-base NAME.gct` |  | also pack every base map as CMPR in one .gct for the port |
 | `--list` |  | only show the material sets found and which file feeds each map |
+
+## `gxbake maps`
+
+Normal, displacement, AO and specular maps from a height picture or four lit photos (NormalMap-Online's maths, native).
+
+```
+gxbake maps [inputs ...] --output OUTPUT [--min-db MIN_DB] [--max-edge MAX_EDGE] [--formats FORMATS]
+    [--no-mipmaps] [--budget SIZE] [--container {tpl,bti,gct}] [--preview DIR] [--jobs JOBS]
+    [--json] [--maps MAPS] [--pictures ABOVE LEFT RIGHT BELOW] [--name NAME] [--pictures-mode
+    {auto,off}] [--strength STRENGTH] [--level LEVEL] [--blur-sharp BLUR_SHARP] [--filter
+    {sobel,scharr}] [--invert-r] [--invert-g] [--invert-height] [--z-range {full,half}]
+    [--convention {opengl,directx,nmo}] [--disp-contrast DISP_CONTRAST] [--disp-invert]
+    [--disp-blur-sharp DISP_BLUR_SHARP] [--ao-strength AO_STRENGTH] [--ao-mean AO_MEAN] [--ao-range
+    AO_RANGE] [--ao-invert] [--ao-blur-sharp AO_BLUR_SHARP] [--spec-strength SPEC_STRENGTH]
+    [--spec-mean SPEC_MEAN] [--spec-range SPEC_RANGE] [--spec-falloff {none,linear,square}]
+    [--spec-invert] [--spec-blur-sharp SPEC_BLUR_SHARP] [--channel {luma,r,g,b,a,average}] [--exact]
+    [--format {png,tga,tif,jpg,bmp,webp,none}] [--bits {8,16}] [--quality QUALITY] [--gx] [--pack
+    {normal-ao,normal-spec,orm,ia8-normal}] [--lit-preview] [--settings JSON] [--save-settings JSON]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `inputs` … |  | height pictures, folders or globs; files named *_above/_left/_right/_below form photo sets |
+| `-o OUTPUT`, `--output OUTPUT` |  | **Required.** folder to write into |
+| `--min-db MIN_DB` | `38.0` | quality floor: the smallest format whose PSNR against the source stays above this wins |
+| `--max-edge MAX_EDGE` | `256` | largest texture side |
+| `--formats FORMATS` |  | comma list of GX formats to allow (I4, I8, IA4, IA8, CI4, CI8, CMPR, RGB565, RGB5A3, RGBA8) |
+| `--no-mipmaps` |  | level 0 only |
+| `--budget SIZE` |  | total bytes for every texture written (e.g. 448K): formats and sizes step down where it costs least |
+| `--container {tpl,bti,gct}` |  | file format (default tpl) |
+| `--preview DIR` |  | also write each texture decoded as the GameCube samples it |
+| `-j JOBS`, `--jobs JOBS` | `1` | encode in this many processes |
+| `--json` |  | print the results as JSON |
+| `--maps MAPS` |  | which maps (default all): normal, displacement, ao, specular |
+| `--pictures ABOVE LEFT RIGHT BELOW` |  | normal from four photos lit from above, left, right and below |
+| `--name NAME` |  | --pictures: output name (default from the file names) |
+| `--pictures-mode {auto,off}` | `auto` | auto: complete _above/_left/_right/_below sets in the inputs are photo sets |
+| `--strength STRENGTH` |  | 0.01-5 (default 2.5) |
+| `--level LEVEL` |  | 4-10, higher is flatter (default 7) |
+| `--blur-sharp BLUR_SHARP` |  | -32 (blur) to 32 (sharpen), default 0 |
+| `--filter {sobel,scharr}` |  | gradient filter (default sobel) |
+| `--invert-r` |  | flip red (X) |
+| `--invert-g` |  | flip green (Y) |
+| `--invert-height` |  | white goes in instead of standing out |
+| `--z-range {full,half}` |  | full: blue = Z (default, the app's -1..+1 box); half: blue = Z/2+0.5 |
+| `--convention {opengl,directx,nmo}` |  | opengl (default, green up: what gxbake pbr reads) \| directx \| nmo (the web app's own, red mirrored) |
+| `--disp-contrast DISP_CONTRAST` |  | -1 to 1 (default -0.5) |
+| `--disp-invert` |  |  |
+| `--disp-blur-sharp DISP_BLUR_SHARP` |  |  |
+| `--ao-strength AO_STRENGTH` |  | 0-1 (default 0.5) |
+| `--ao-mean AO_MEAN` |  | 0-1: the fully open height (default 1) |
+| `--ao-range AO_RANGE` |  | 0-1 (default 1) |
+| `--ao-invert` |  |  |
+| `--ao-blur-sharp AO_BLUR_SHARP` |  |  |
+| `--spec-strength SPEC_STRENGTH` |  | 0-1 (default 1) |
+| `--spec-mean SPEC_MEAN` |  | 0-1: the shiniest height (default 1) |
+| `--spec-range SPEC_RANGE` |  | 0-1 (default 1) |
+| `--spec-falloff {none,linear,square}` |  | default linear |
+| `--spec-invert` |  |  |
+| `--spec-blur-sharp SPEC_BLUR_SHARP` |  |  |
+| `--channel {luma,r,g,b,a,average}` |  | how a colour picture becomes height (default luma) |
+| `--exact` |  | bit-match the NormalMap-Online web app (8-bit between passes) |
+| `--format {png,tga,tif,jpg,bmp,webp,none}` | `png` | image files <name>_normal/_height/_ao/_specular (none: GX only) |
+| `--bits {8,16}` | `8` | 16-bit PNG/TIFF for grey maps |
+| `--quality QUALITY` | `95` | JPEG quality |
+| `--gx` |  | also write GX textures: normal IA8 (X in I, Y in A), the rest I4/I8 |
+| `--pack {normal-ao,normal-spec,orm,ia8-normal}` |  | also write maps packed into one texture: normal-ao: normal XYZ in RGB, AO in alpha: one RGBA texture instead of two; normal-spec: normal XYZ in RGB, specular in alpha; orm: AO, specular, displacement in R, G, B (an ORM-style mask texture); ia8-normal: normal X in intensity, Y in alpha: GX IA8 for indirect texturing (Z rebuilt) (repeatable) |
+| `--lit-preview` |  | also write <name>_lit.png, the maps under one light |
+| `--settings JSON` |  | load settings saved with --save-settings (flags override them) |
+| `--save-settings JSON` |  | write the settings used, to reuse or put in a manifest |
+
+## `gxbake material`
+
+A full PBR set (albedo, normal, height, roughness, metallic, AO, specular) generated from one photo, optionally baked for GX.
+
+```
+gxbake material inputs [inputs ...] --output OUTPUT [--min-db MIN_DB] [--max-edge MAX_EDGE]
+    [--formats FORMATS] [--no-mipmaps] [--budget SIZE] [--container {tpl,bti,gct}] [--preview DIR]
+    [--jobs JOBS] [--json] [--maps MAPS] [--preset {prelit,lit,emboss,indirect}] [--seamless
+    {wrap,mirror,replicate}] [--make-tileable MAKE_TILEABLE] [--delight DELIGHT] [--shadow-lift
+    SHADOW_LIFT] [--height-invert] [--height-contrast HEIGHT_CONTRAST] [--height-blur HEIGHT_BLUR]
+    [--normal-strength NORMAL_STRENGTH] [--detector {sobel,scharr,prewitt,central,roberts}]
+    [--convention {opengl,directx}] [--normal-detail NORMAL_DETAIL] [--rough-contrast
+    ROUGH_CONTRAST] [--rough-gamma ROUGH_GAMMA] [--rough-low ROUGH_LOW] [--rough-high ROUGH_HIGH]
+    [--gloss] [--metal-threshold METAL_THRESHOLD] [--ao-strength AO_STRENGTH] [--ao-radius
+    AO_RADIUS] [--work-edge WORK_EDGE] [--model [MAP[:CH],...=]MODEL.onnx] [--tile TILE] [--overlap
+    OVERLAP] [--format {png,tga,tif,jpg,bmp,webp,none}] [--bits {8,16}] [--quality QUALITY]
+    [--lit-preview] [--settings JSON] [--save-settings JSON]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `inputs` … |  | colour photos or textures, folders or globs |
+| `-o OUTPUT`, `--output OUTPUT` |  | **Required.** folder to write into |
+| `--min-db MIN_DB` | `38.0` | quality floor: the smallest format whose PSNR against the source stays above this wins |
+| `--max-edge MAX_EDGE` | `256` | largest texture side |
+| `--formats FORMATS` |  | comma list of GX formats to allow (I4, I8, IA4, IA8, CI4, CI8, CMPR, RGB565, RGB5A3, RGBA8) |
+| `--no-mipmaps` |  | level 0 only |
+| `--budget SIZE` |  | total bytes for every texture written (e.g. 448K): formats and sizes step down where it costs least |
+| `--container {tpl,bti,gct}` |  | file format (default tpl) |
+| `--preview DIR` |  | also write each texture decoded as the GameCube samples it |
+| `-j JOBS`, `--jobs JOBS` | `1` | encode in this many processes |
+| `--json` |  | print the results as JSON |
+| `--maps MAPS` |  | which maps (default albedo normal height roughness metallic ao specular; `all` adds bump) |
+| `--preset {prelit,lit,emboss,indirect}` |  | also bake for GX through the pbr presets (TPL + .gxm + .gxmat.json) |
+| `--seamless {wrap,mirror,replicate}` |  | edge mode of every filter: wrap (default, tiling texture), mirror or replicate (photo edges) |
+| `--make-tileable MAKE_TILEABLE` |  | 0-0.5: cross-fade this much border with a half-offset copy |
+| `--delight DELIGHT` |  | 0-1: how much baked lighting to remove from the albedo (default 0.6) |
+| `--shadow-lift SHADOW_LIFT` |  | 0-1: brighten leftover shadows in the albedo (default 0.3) |
+| `--height-invert` |  | dark stands out instead of sinking in |
+| `--height-contrast HEIGHT_CONTRAST` |  |  |
+| `--height-blur HEIGHT_BLUR` |  | pre-smooth in pixels against photo noise |
+| `--normal-strength NORMAL_STRENGTH` |  | default 4 |
+| `--detector {sobel,scharr,prewitt,central,roberts}` |  | edge detector for the normals (default sobel) |
+| `--convention {opengl,directx}` |  | normal green up (opengl, default) or down |
+| `--normal-detail NORMAL_DETAIL` |  | 0-1: mix in the fine detail's normals |
+| `--rough-contrast ROUGH_CONTRAST` |  |  |
+| `--rough-gamma ROUGH_GAMMA` |  |  |
+| `--rough-low ROUGH_LOW` |  | remap roughness into [low, high] |
+| `--rough-high ROUGH_HIGH` |  |  |
+| `--gloss` |  | write gloss (1 - roughness) in the roughness file |
+| `--metal-threshold METAL_THRESHOLD` |  | 0-1: lower to call more bright grey texels metal (default 0.85) |
+| `--ao-strength AO_STRENGTH` |  |  |
+| `--ao-radius AO_RADIUS` |  |  |
+| `--work-edge WORK_EDGE` |  | reduce bigger photos to this side first (default 2048) |
+| `--model [MAP[:CH],...=]MODEL.onnx` |  | take maps from a local ONNX model (repeatable), e.g. normal=nrm.onnx or height:0,roughness:1=net.onnx |
+| `--tile TILE` |  | --model: tile size (default 512) |
+| `--overlap OVERLAP` |  | --model: context pixels around each tile (default 16) |
+| `--format {png,tga,tif,jpg,bmp,webp,none}` | `png` | image files (none: GX only) |
+| `--bits {8,16}` | `8` |  |
+| `--quality QUALITY` | `95` |  |
+| `--lit-preview` |  | also write <name>_lit.png |
+| `--settings JSON` |  |  |
+| `--save-settings JSON` |  |  |
 
 ## `gxbake hdr`
 

@@ -8,6 +8,7 @@
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int8_t s8; typedef int32_t s32; typedef float f32;
 typedef struct { u32 id; } GXTexObj;
 typedef struct { u32 id; } GXTlutObj;
+typedef struct { u8 r, g, b, a; } GXColor;
 enum {
 	GX_FALSE = 0, GX_TRUE = 1, GX_DISABLE = 0, GX_ENABLE = 1,
 	GX_TF_CI4 = 8, GX_TF_CI8 = 9,
@@ -64,4 +65,11 @@ void GX_SetAlphaCompare( u8 c0, u8 r0, u8 op, u8 c1, u8 r1 );
 void GX_SetZCompLoc( u8 before );
 void GX_SetBlendMode( u8 type, u8 src, u8 dst, u8 op );
 void GX_LoadProjectionMtx( f32 mt[4][4], u8 type );
+void GX_ClearVtxDesc( void );
+void GX_SetVtxDesc( u8 attr, u8 type );
+void GX_SetVtxAttrFmt( u8 vtxfmt, u32 attr, u32 comptype, u32 compsize, u32 frac );
+void GX_SetArray( u32 attr, void *ptr, u8 stride );
+void GX_InvVtxCache( void );
+void GX_CallDispList( void *list, u32 size );
+void GX_SetChanMatColor( s32 chan, GXColor c );
 #endif
