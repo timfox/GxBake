@@ -33,6 +33,8 @@ build or CI job.
 | [`lightmaps`](#gxbake-lightmaps) | pick each face's lightmap size by error and pack the atlas |
 | [`gi`](#gxbake-gi) | bake radiosity lightmaps (bounces, sky, emissive textures, AO) into a GoldSrc BSP and GX atlas pages (TPL + .gclm) |
 | [`squeeze`](#gxbake-squeeze) | measure smarter packing on a staged tree, and write what the port reads today |
+| [`dl`](#gxbake-dl) | studio models to GX display lists with the smallest vertex format per attribute (.gxdl) |
+| [`chanpack`](#gxbake-chanpack) | pack AO/gloss/height/mask maps (and a colour map) into the fewest GX texture bytes |
 | [`adpcm`](#gxbake-adpcm) | encode WAV or .gcpcm audio as GameCube DSP ADPCM (.dsp, one per channel) |
 | [`yaz0`](#gxbake-yaz0) | Yaz0-compress files (Nintendo LZ), or decompress with -d |
 | [`sky`](#gxbake-sky) | turn a panorama, cubemap cross/strip, photo or six faces into the port's sky sides |
@@ -518,8 +520,8 @@ Measure smarter packing on a staged tree, and write what the port reads today.
 
 ```
 gxbake squeeze path [--output OUTPUT] [--emit] [--preset {balanced,lossless,max}] [--min-db MIN_DB]
-    [--anim-tol UNITS] [--anim-fit DEG] [--skin-db SKIN_DB] [--no-yaz0] [--only LIST] [--skip LIST]
-    [--match GLOB] [--json] [--verbose]
+    [--anim-tol UNITS] [--anim-fit DEG] [--skin-db SKIN_DB] [--no-yaz0] [--only LIST] [--dl-pos-tol
+    UNITS] [--skip LIST] [--match GLOB] [--json] [--verbose]
 ```
 
 | Argument | Default | Description |
@@ -533,11 +535,55 @@ gxbake squeeze path [--output OUTPUT] [--emit] [--preset {balanced,lossless,max}
 | `--anim-fit DEG` |  | resample studio animation to the fewest keys within DEG degrees (0 = off; balanced: 0.5) |
 | `--skin-db SKIN_DB` |  | lossy skin formats must stay within this PSNR of RGB565 (balanced: 40) |
 | `--no-yaz0` |  | skip the (slow) Yaz0 estimate (same as --skip yaz0) |
-| `--only LIST` |  | only these techniques, comma-separated: trim, anim, skins, adpcm, verts, lightmaps, yaz0, dedup (repeatable) |
+| `--only LIST` |  | only these techniques, comma-separated: trim, anim, skins, adpcm, verts, lightmaps, yaz0, dedup, dl (repeatable) |
+| `--dl-pos-tol UNITS` |  | display lists: worst position error in model units (default 0.125; the port's GCsd allows 0.5) |
 | `--skip LIST` |  | leave these techniques out (same names as --only) (repeatable) |
 | `--match GLOB` |  | only these relative paths (repeatable) |
 | `--json` |  | print every row as JSON |
 | `-v`, `--verbose` |  | list every file |
+
+## `gxbake dl`
+
+Studio models to GX display lists with the smallest vertex format per attribute (.gxdl).
+
+```
+gxbake dl paths [paths ...] [--output OUTPUT] [--pos-tol UNITS] [--uv-tol TEXELS] [--nrm-tol DEG]
+    [--normals] [--colour] [--no-recentre] [--no-uv-shift] [--direct] [--json]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `paths` … |  | studio .mdl files |
+| `-o OUTPUT`, `--output OUTPUT` |  | write <name>.gxdl here (otherwise a report only) |
+| `--pos-tol UNITS` | `0.125` | worst position error in model units (default 0.125; the port's GCsd uses 0.5) |
+| `--uv-tol TEXELS` | `0.0625` | worst texcoord error (default 1/16) |
+| `--nrm-tol DEG` | `2.0` | worst normal error (default 2; 9 lets the engine's 256-entry octahedral table in) |
+| `--normals` |  | send normals (lit models; GCsd draws unlit) |
+| `--colour` |  | keep a vertex colour (CLR0) |
+| `--no-recentre` |  | keep positions about the model origin |
+| `--no-uv-shift` |  | do not shift texcoords by whole repeats per command (for GX_CLAMP skins) |
+| `--direct` |  | no index arrays: every attribute direct |
+| `--json` |  | print the results as JSON |
+
+## `gxbake chanpack`
+
+Pack AO/gloss/height/mask maps (and a colour map) into the fewest GX texture bytes.
+
+```
+gxbake chanpack NAME=IMAGE[:r|g|b|a][:invert][@DB] [NAME=IMAGE[:r|g|b|a][:invert][@DB] ...] [--base
+    IMAGE] [--db DB] [--base-db BASE_DB] [--no-remap] [--name NAME] [--output OUTPUT] [--json]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `NAME=IMAGE[:r|g|b|a][:invert][@DB]` … |  | a single-channel map: its name, the image, optionally which channel of it, invert, and its own PSNR floor; name it alpha, opacity or cutout when it is the alpha-test mask |
+| `--base IMAGE` |  | the colour map, which may take one channel in its alpha |
+| `--db DB` | `40.0` | PSNR floor for every channel without its own (default 40) |
+| `--base-db BASE_DB` | `38.0` | PSNR floor for the colour map (default 38) |
+| `--no-remap` |  | store channels as they are, without the TEV range lerp |
+| `--name NAME` | `` | texture name prefix (default: the colour map's or first map's stem) |
+| `-o OUTPUT`, `--output OUTPUT` |  | write the textures as a TPL (and <name>.json next to it) |
+| `--json` |  | print the manifest as JSON |
 
 ## `gxbake adpcm`
 

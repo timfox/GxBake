@@ -754,6 +754,8 @@ def _squeeze_opts(args):
 	for k in ("min_db", "skin_db", "anim_tol", "anim_fit"):
 		if getattr(args, k) is not None:
 			vals[k] = getattr(args, k)
+	if getattr(args, "dl_pos_tol", None) is not None:
+		vals["dl_pos_tol"] = args.dl_pos_tol
 	return squeeze.SqueezeOptions(**vals, yaz0=not args.no_yaz0, techniques=keys)
 
 
@@ -770,6 +772,117 @@ def _squeeze(args) -> int:
 	if args.output:
 		written = squeeze.apply(root, Path(args.output), opt, args.emit, args.match)
 		print(f"wrote {len(written)} files to {args.output}")
+	return 0
+
+
+def _dl(args) -> int:
+	from .core import gxdl, squeeze
+
+	opts = gxdl.DLOptions(pos_tol=args.pos_tol, uv_tol=args.uv_tol, nrm_tol=args.nrm_tol,
+		recentre=not args.no_recentre, uv_shift=not args.no_uv_shift, allow_index=not args.direct)
+	rows, rc = [], 0
+	for p in map(Path, args.paths):
+		data = p.read_bytes()
+		try:
+			model = gxdl.studio_dl_model(data, with_colour=args.colour, with_normals=args.normals,
+				skins_from=squeeze._dl_texture_source(p, data))
+			packed = gxdl.pack(model, opts)
+			err = gxdl.max_errors(model, packed)
+		except (ValueError, struct.error, IndexError) as exc:
+			print(f"{p.name}: {exc}", file=sys.stderr)
+			rc = 1
+			continue
+		before = gxdl.gcsd_bytes(model)
+		row = {"file": p.name, "triangles": err["triangles"], "gcsd_bytes": before, "bytes": packed.total,
+			"display_list_bytes": packed.dl_bytes, "array_bytes": packed.array_bytes,
+			"vertex_bytes": packed.vertex_bytes, "layout": packed.describe(), "offset": packed.offset,
+			"max_error": {k: v for k, v in err.items() if k != "triangles"}}
+		rows.append(row)
+		if args.output:
+			out = Path(args.output)
+			out.mkdir(parents=True, exist_ok=True)
+			(out / (p.stem + ".gxdl")).write_bytes(packed.blob)
+		if not args.json:
+			saved = 1 - packed.total / before if before else 0
+			print(f"{p.name}: {err['triangles']} triangles, GCsd {before:,} B → {packed.total:,} B ({saved:.0%} smaller)")
+			print(f"  {packed.vertex_bytes} B/vertex (GCsd 8): {packed.describe()}")
+			print(f"  worst error: positions {err['pos']:.3g} units, texcoords {err['tex']:.3g} texel"
+				+ (f", normals {err['nrm']:.2f}°" if args.normals else ""))
+	if args.json:
+		print(json.dumps(rows, indent=2))
+	return rc
+
+
+def _chanpack_channel(spec: str, default_db: float, remap: bool):
+	import numpy as np
+
+	from .core import chanpack
+	from .core.images import load_rgba
+
+	if "=" not in spec:
+		raise SystemExit(f"'{spec}': use NAME=IMAGE[:r|g|b|a][:invert][@DB]")
+	name, rest = spec.split("=", 1)
+	db = default_db
+	if "@" in rest:
+		rest, d = rest.rsplit("@", 1)
+		db = float(d)
+	parts = rest.split(":")
+	path, comp, invert = parts[0], None, False
+	for x in parts[1:]:
+		if x.lower() in ("r", "g", "b", "a"):
+			comp = "rgba".index(x.lower())
+		elif x.lower() == "invert":
+			invert = True
+		elif x:
+			raise SystemExit(f"'{spec}': unknown option '{x}'")
+	rgba = load_rgba(Path(path)).astype(np.float32) / 255
+	v = rgba[..., comp] if comp is not None else rgba[..., :3] @ np.array([0.299, 0.587, 0.114], np.float32)
+	if invert:
+		v = 1 - v
+	return chanpack.Channel(name, v, db, remap, cutout=name.lower() in ("alpha", "opacity", "cutout"))
+
+
+def _chanpack(args) -> int:
+	import numpy as np
+
+	from .core import chanpack
+	from .core.images import load_rgba
+
+	chans = [_chanpack_channel(s, args.db, not args.no_remap) for s in args.channels]
+	base = load_rgba(Path(args.base)) if args.base else None
+	name = args.name or Path(args.base or args.channels[0].split("=", 1)[1].split(":")[0]).stem
+	if base is not None:
+		h, w = base.shape[:2]
+		for c in chans:
+			if c.data.shape != (h, w):
+				from PIL import Image
+
+				c.data = np.asarray(Image.fromarray(c.data.astype(np.float32)).resize((w, h), Image.Resampling.BILINEAR))
+	try:
+		res = chanpack.pack(chans, base, args.base_db, name[:24])
+	except ValueError as exc:
+		print(f"chanpack: {exc}", file=sys.stderr)
+		return 1
+	if args.json:
+		print(chanpack.manifest_json(res))
+	else:
+		b = res.best
+		print(f"best: {b.describe()}  {b.bytes:,} B")
+		print(f"  separate maps (usual): {res.separate.describe()}  {res.separate.bytes:,} B")
+		if res.alpha_trick:
+			print(f"  AO in the colour map's alpha (PC trick): {res.alpha_trick.describe()}  {res.alpha_trick.bytes:,} B")
+		for p in b.placements:
+			where = "TEV konstant" if p.component == "K" else f"texture {p.texture} {p.component}"
+			rng = "" if (p.lo, p.hi) == (0, 255) or p.component == "K" else f", range {p.lo}..{p.hi} stretched"
+			db = "exact" if p.db == float("inf") else f"{p.db:.1f} dB"
+			print(f"  {p.channel}: {where}{rng} ({db})")
+	if args.output:
+		out = Path(args.output)
+		out.parent.mkdir(parents=True, exist_ok=True)
+		out.write_bytes(chanpack.to_tpl(res))
+		out.with_suffix(".json").write_text(chanpack.manifest_json(res))
+		if not args.json:
+			print(f"wrote {out} and {out.with_suffix('.json').name}")
 	return 0
 
 
@@ -1750,12 +1863,44 @@ def build_parser() -> argparse.ArgumentParser:
 	sq.add_argument("--skin-db", type=float, help="lossy skin formats must stay within this PSNR of RGB565 (balanced: 40)")
 	sq.add_argument("--no-yaz0", action="store_true", help="skip the (slow) Yaz0 estimate (same as --skip yaz0)")
 	sq.add_argument("--only", action="append", metavar="LIST",
-		help="only these techniques, comma-separated: trim, anim, skins, adpcm, verts, lightmaps, yaz0, dedup")
+		help="only these techniques, comma-separated: trim, anim, skins, adpcm, verts, lightmaps, yaz0, dedup, dl")
+	sq.add_argument("--dl-pos-tol", type=float, metavar="UNITS",
+		help="display lists: worst position error in model units (default 0.125; the port's GCsd allows 0.5)")
 	sq.add_argument("--skip", action="append", metavar="LIST", help="leave these techniques out (same names as --only)")
 	sq.add_argument("--match", action="append", metavar="GLOB", help="only these relative paths (repeatable)")
 	sq.add_argument("--json", action="store_true", help="print every row as JSON")
 	sq.add_argument("-v", "--verbose", action="store_true", help="list every file")
 	sq.set_defaults(fn=_squeeze)
+
+	dl = sub.add_parser("dl", help="studio models to GX display lists with the smallest vertex format per attribute (.gxdl)")
+	dl.add_argument("paths", nargs="+", help="studio .mdl files")
+	dl.add_argument("-o", "--output", help="write <name>.gxdl here (otherwise a report only)")
+	dl.add_argument("--pos-tol", type=float, default=0.125, metavar="UNITS",
+		help="worst position error in model units (default 0.125; the port's GCsd uses 0.5)")
+	dl.add_argument("--uv-tol", type=float, default=1 / 16, metavar="TEXELS", help="worst texcoord error (default 1/16)")
+	dl.add_argument("--nrm-tol", type=float, default=2.0, metavar="DEG",
+		help="worst normal error (default 2; 9 lets the engine's 256-entry octahedral table in)")
+	dl.add_argument("--normals", action="store_true", help="send normals (lit models; GCsd draws unlit)")
+	dl.add_argument("--colour", action="store_true", help="keep a vertex colour (CLR0)")
+	dl.add_argument("--no-recentre", action="store_true", help="keep positions about the model origin")
+	dl.add_argument("--no-uv-shift", action="store_true",
+		help="do not shift texcoords by whole repeats per command (for GX_CLAMP skins)")
+	dl.add_argument("--direct", action="store_true", help="no index arrays: every attribute direct")
+	dl.add_argument("--json", action="store_true", help="print the results as JSON")
+	dl.set_defaults(fn=_dl)
+
+	cp = sub.add_parser("chanpack", help="pack AO/gloss/height/mask maps (and a colour map) into the fewest GX texture bytes")
+	cp.add_argument("channels", nargs="+", metavar="NAME=IMAGE[:r|g|b|a][:invert][@DB]",
+		help="a single-channel map: its name, the image, optionally which channel of it, invert, and its own PSNR floor; "
+		"name it alpha, opacity or cutout when it is the alpha-test mask")
+	cp.add_argument("--base", metavar="IMAGE", help="the colour map, which may take one channel in its alpha")
+	cp.add_argument("--db", type=float, default=40.0, help="PSNR floor for every channel without its own (default 40)")
+	cp.add_argument("--base-db", type=float, default=38.0, help="PSNR floor for the colour map (default 38)")
+	cp.add_argument("--no-remap", action="store_true", help="store channels as they are, without the TEV range lerp")
+	cp.add_argument("--name", default="", help="texture name prefix (default: the colour map's or first map's stem)")
+	cp.add_argument("-o", "--output", help="write the textures as a TPL (and <name>.json next to it)")
+	cp.add_argument("--json", action="store_true", help="print the manifest as JSON")
+	cp.set_defaults(fn=_chanpack)
 
 	ad = sub.add_parser("adpcm", help="encode WAV or .gcpcm audio as GameCube DSP ADPCM (.dsp, one per channel)")
 	ad.add_argument("paths", nargs="+", help=".wav or .gcpcm files")
