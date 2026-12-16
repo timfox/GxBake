@@ -514,6 +514,9 @@ class MainWindow(QMainWindow):
 		self.a_video = act("Convert Video…", self.convert_video, None,
 			"Pick videos (any format FFmpeg reads) and write <output>/media/<name>.thp: "
 			"the GameCube movie format, sized and capped by the THP settings")
+		self.a_maps = act("Material Maps…", self.open_material_maps, "Ctrl+M",
+			"Normal, displacement, AO and specular maps from a height picture or four lit photos, "
+			"or a full PBR set from one photo, with live previews; export images, packs and GX TPLs")
 		self.a_lumps = act("Extract Lumps", self.extract_lumps, None,
 			"Write the selected maps' and baked map files' lumps, entities, sorted references, "
 			".gcmeta, materials and lightmap pages to <output>/lumps/")
@@ -857,6 +860,19 @@ class MainWindow(QMainWindow):
 		path = Path(self.out_edit.text())
 		path.mkdir(parents=True, exist_ok=True)
 		QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+	def open_material_maps(self, paths=None):
+		from .material_maps import MaterialMapsWindow
+
+		win = getattr(self, "maps_window", None)
+		if win is None:
+			win = self.maps_window = MaterialMapsWindow(self.out_edit.text(), self.log, self)
+		paths = paths if paths else [a.path for a in self._selected_assets() if a.path.suffix.lower() in images.IMAGE_EXTENSIONS]
+		if paths:
+			win.add_paths(paths)
+		win.show()
+		win.raise_()
+		return win
 
 	def extract_lumps(self):
 		from ..core import lumps

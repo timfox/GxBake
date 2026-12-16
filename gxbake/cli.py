@@ -19,6 +19,8 @@
 	gxbake video <videos...> -o OUT [--max 512x448] [--quality 80] [--max-kbps N] [--max-size SIZE]
 	gxbake auto <images or folders...> -o OUT [--role auto|ui|world|mask] [--budget 448K] [--combine ui.tpl]
 	gxbake pbr <material folders|maps|.gltf|.glb...> -o OUT [--preset prelit|lit|emboss|indirect] [--env PANO]
+	gxbake maps <height pictures|_above/_left/_right/_below photo sets...> -o OUT [--strength 2.5] [--gx] [--pack normal-ao]
+	gxbake material <photos...> -o OUT [--preset lit] [--seamless wrap|mirror|replicate] [--model normal=net.onnx]
 	gxbake hdr <exr|hdr|pfm...> -o OUT [--mode texture|lightmap|sphere] [--tonemap aces|reinhard|hable|agx|clip]
 	gxbake build [gxbake.toml] [--init] [--force] [--dry-run] [--watch] [-j N] [--json]
 	gxbake tpl <files.tpl|.bti|.gxm...> [--extract DIR]
@@ -1126,6 +1128,93 @@ def _auto(args) -> int:
 		recursive=not args.no_recursive, pow2=not args.npot, wrap=args.wrap))
 
 
+def _maps(args) -> int:
+	from .core import normalmap as nm
+
+	opts: dict = {}
+	if args.settings:
+		opts.update(json.loads(Path(args.settings).read_text(encoding="utf-8")))
+	n = {k: v for k, v in {"strength": args.strength, "level": args.level, "blur_sharp": args.blur_sharp,
+		"filter": args.filter, "z_range": args.z_range, "convention": args.convention}.items() if v is not None}
+	for flag in ("invert_r", "invert_g", "invert_height"):
+		if getattr(args, flag):
+			n[flag] = True
+	d = {k: v for k, v in {"contrast": args.disp_contrast, "blur_sharp": args.disp_blur_sharp}.items() if v is not None}
+	if args.disp_invert:
+		d["invert"] = True
+	a = {k: v for k, v in {"strength": args.ao_strength, "mean": args.ao_mean, "range": args.ao_range,
+		"blur_sharp": args.ao_blur_sharp}.items() if v is not None}
+	if args.ao_invert:
+		a["invert"] = True
+	sp = {k: v for k, v in {"strength": args.spec_strength, "mean": args.spec_mean, "range": args.spec_range,
+		"falloff": args.spec_falloff, "blur_sharp": args.spec_blur_sharp}.items() if v is not None}
+	if args.spec_invert:
+		sp["invert"] = True
+	for key, sub in (("normal", n), ("displacement", d), ("ao", a), ("specular", sp)):
+		if sub:
+			opts[key] = {**opts.get(key, {}), **sub}
+	if args.maps:
+		opts["maps"] = args.maps
+	if args.channel:
+		opts["channel"] = args.channel
+	if args.exact:
+		opts["exact"] = True
+	try:
+		mo = nm.MapOptions.from_dict(opts)
+	except (ValueError, TypeError) as exc:
+		print(f"error: {exc}", file=sys.stderr)
+		return 1
+	if args.save_settings:
+		Path(args.save_settings).write_text(json.dumps(mo.to_dict(), indent=1), encoding="utf-8")
+	rule = {k: v for k, v in mo.to_dict().items()}
+	rule.update(format=args.format, bits=args.bits, quality=args.quality, gx=args.gx, pack=args.pack or [],
+		lit_preview=args.lit_preview, pictures=args.pictures_mode)
+	if args.pictures:
+		rule["set"] = dict(zip(nm.DIRECTIONS, args.pictures))
+		if args.name:
+			rule["name"] = args.name
+		if not args.inputs:
+			args.inputs = list(args.pictures)
+	if not args.inputs:
+		print("error: give height pictures, folders, or --pictures ABOVE LEFT RIGHT BELOW", file=sys.stderr)
+		return 1
+	return _run_rules(args, "maps", _rule_opts(args, **rule))
+
+
+def _material(args) -> int:
+	from .core import matgen, modelgen
+
+	opts: dict = {}
+	if args.settings:
+		opts.update(json.loads(Path(args.settings).read_text(encoding="utf-8")))
+	flat = {"seamless": args.seamless, "make_tileable": args.make_tileable, "maps": args.maps,
+		"albedo_delight": args.delight, "albedo_shadow_lift": args.shadow_lift,
+		"height_invert": True if args.height_invert else None, "height_contrast": args.height_contrast,
+		"height_blur": args.height_blur, "normal_strength": args.normal_strength, "normal_detector": args.detector,
+		"normal_convention": args.convention, "normal_from_detail": args.normal_detail,
+		"roughness_contrast": args.rough_contrast, "roughness_gamma": args.rough_gamma,
+		"roughness_low": args.rough_low, "roughness_high": args.rough_high,
+		"roughness_invert": True if args.gloss else None, "metallic_threshold": args.metal_threshold,
+		"ao_strength": args.ao_strength, "ao_radius": args.ao_radius, "max_edge": args.work_edge}
+	opts.update({k: v for k, v in flat.items() if v is not None})
+	try:
+		go = matgen.GenOptions.from_dict(opts)
+	except (ValueError, TypeError) as exc:
+		print(f"error: {exc}", file=sys.stderr)
+		return 1
+	if args.save_settings:
+		Path(args.save_settings).write_text(json.dumps(go.to_dict(), indent=1), encoding="utf-8")
+	if args.model and not modelgen.available():
+		print("error: --model needs onnxruntime (pip install onnxruntime, or gxbake[ai])", file=sys.stderr)
+		return 1
+	rule = go.to_dict()
+	rule.update(format=args.format, bits=args.bits, quality=args.quality, lit_preview=args.lit_preview,
+		model=args.model or [], tile=args.tile, overlap=args.overlap)
+	if args.preset:
+		rule["preset"] = args.preset
+	return _run_rules(args, "material", _rule_opts(args, **rule))
+
+
 def _pbr(args) -> int:
 	from .core import build, pbr
 
@@ -1432,6 +1521,101 @@ def _add_auto_parsers(sub) -> None:
 	p.add_argument("--gct-base", metavar="NAME.gct", help="also pack every base map as CMPR in one .gct for the port")
 	p.add_argument("--list", action="store_true", help="only show the material sets found and which file feeds each map")
 	p.set_defaults(fn=_pbr)
+
+	from .core import matgen
+	from .core import normalmap as nm
+
+	m = sub.add_parser("maps", help="normal, displacement, AO and specular maps from a height picture or four lit photos "
+		"(NormalMap-Online's maths, native)")
+	m.add_argument("inputs", nargs="*", help="height pictures, folders or globs; files named *_above/_left/_right/_below "
+		"form photo sets")
+	_add_auto_opts(m)
+	m.add_argument("--maps", help=f"which maps (default all): {', '.join(nm.MAPS)}")
+	m.add_argument("--pictures", nargs=4, metavar=("ABOVE", "LEFT", "RIGHT", "BELOW"),
+		help="normal from four photos lit from above, left, right and below")
+	m.add_argument("--name", help="--pictures: output name (default from the file names)")
+	m.add_argument("--pictures-mode", choices=("auto", "off"), default="auto",
+		help="auto: complete _above/_left/_right/_below sets in the inputs are photo sets")
+	g = m.add_argument_group("normal")
+	g.add_argument("--strength", type=float, help="0.01-5 (default 2.5)")
+	g.add_argument("--level", type=float, help="4-10, higher is flatter (default 7)")
+	g.add_argument("--blur-sharp", type=float, help="-32 (blur) to 32 (sharpen), default 0")
+	g.add_argument("--filter", choices=nm.FILTERS, help="gradient filter (default sobel)")
+	g.add_argument("--invert-r", action="store_true", help="flip red (X)")
+	g.add_argument("--invert-g", action="store_true", help="flip green (Y)")
+	g.add_argument("--invert-height", action="store_true", help="white goes in instead of standing out")
+	g.add_argument("--z-range", choices=nm.Z_RANGES, help="full: blue = Z (default, the app's -1..+1 box); half: blue = Z/2+0.5")
+	g.add_argument("--convention", choices=nm.CONVENTIONS,
+		help="opengl (default, green up: what gxbake pbr reads) | directx | nmo (the web app's own, red mirrored)")
+	g = m.add_argument_group("displacement, ambient occlusion, specular")
+	g.add_argument("--disp-contrast", type=float, help="-1 to 1 (default -0.5)")
+	g.add_argument("--disp-invert", action="store_true")
+	g.add_argument("--disp-blur-sharp", type=float)
+	g.add_argument("--ao-strength", type=float, help="0-1 (default 0.5)")
+	g.add_argument("--ao-mean", type=float, help="0-1: the fully open height (default 1)")
+	g.add_argument("--ao-range", type=float, help="0-1 (default 1)")
+	g.add_argument("--ao-invert", action="store_true")
+	g.add_argument("--ao-blur-sharp", type=float)
+	g.add_argument("--spec-strength", type=float, help="0-1 (default 1)")
+	g.add_argument("--spec-mean", type=float, help="0-1: the shiniest height (default 1)")
+	g.add_argument("--spec-range", type=float, help="0-1 (default 1)")
+	g.add_argument("--spec-falloff", choices=nm.FALLOFFS, help="default linear")
+	g.add_argument("--spec-invert", action="store_true")
+	g.add_argument("--spec-blur-sharp", type=float)
+	g = m.add_argument_group("output")
+	g.add_argument("--channel", choices=nm.CHANNELS, help="how a colour picture becomes height (default luma)")
+	g.add_argument("--exact", action="store_true", help="bit-match the NormalMap-Online web app (8-bit between passes)")
+	g.add_argument("--format", choices=(*nm.IMAGE_FORMATS, "none"), default="png",
+		help="image files <name>_normal/_height/_ao/_specular (none: GX only)")
+	g.add_argument("--bits", type=int, choices=(8, 16), default=8, help="16-bit PNG/TIFF for grey maps")
+	g.add_argument("--quality", type=int, default=95, help="JPEG quality")
+	g.add_argument("--gx", action="store_true", help="also write GX textures: normal IA8 (X in I, Y in A), the rest I4/I8")
+	g.add_argument("--pack", action="append", choices=tuple(nm.PACKS),
+		help="also write maps packed into one texture: " + "; ".join(f"{k}: {v[0]}" for k, v in nm.PACKS.items()))
+	g.add_argument("--lit-preview", action="store_true", help="also write <name>_lit.png, the maps under one light")
+	g.add_argument("--settings", metavar="JSON", help="load settings saved with --save-settings (flags override them)")
+	g.add_argument("--save-settings", metavar="JSON", help="write the settings used, to reuse or put in a manifest")
+	m.set_defaults(fn=_maps)
+
+	mt = sub.add_parser("material", help="a full PBR set (albedo, normal, height, roughness, metallic, AO, specular) "
+		"generated from one photo, optionally baked for GX")
+	mt.add_argument("inputs", nargs="+", help="colour photos or textures, folders or globs")
+	_add_auto_opts(mt)
+	mt.add_argument("--maps", help=f"which maps (default {' '.join(matgen.DEFAULT_MAPS)}; 'all' adds bump)")
+	mt.add_argument("--preset", choices=("prelit", "lit", "emboss", "indirect"),
+		help="also bake for GX through the pbr presets (TPL + .gxm + .gxmat.json)")
+	mt.add_argument("--seamless", choices=matgen.SEAMLESS, help="edge mode of every filter: wrap (default, tiling texture), "
+		"mirror or replicate (photo edges)")
+	mt.add_argument("--make-tileable", type=float, help="0-0.5: cross-fade this much border with a half-offset copy")
+	mt.add_argument("--delight", type=float, help="0-1: how much baked lighting to remove from the albedo (default 0.6)")
+	mt.add_argument("--shadow-lift", type=float, help="0-1: brighten leftover shadows in the albedo (default 0.3)")
+	mt.add_argument("--height-invert", action="store_true", help="dark stands out instead of sinking in")
+	mt.add_argument("--height-contrast", type=float)
+	mt.add_argument("--height-blur", type=float, help="pre-smooth in pixels against photo noise")
+	mt.add_argument("--normal-strength", type=float, help="default 4")
+	mt.add_argument("--detector", choices=matgen.DETECTORS, help="edge detector for the normals (default sobel)")
+	mt.add_argument("--convention", choices=matgen.CONVENTIONS, help="normal green up (opengl, default) or down")
+	mt.add_argument("--normal-detail", type=float, help="0-1: mix in the fine detail's normals")
+	mt.add_argument("--rough-contrast", type=float)
+	mt.add_argument("--rough-gamma", type=float)
+	mt.add_argument("--rough-low", type=float, help="remap roughness into [low, high]")
+	mt.add_argument("--rough-high", type=float)
+	mt.add_argument("--gloss", action="store_true", help="write gloss (1 - roughness) in the roughness file")
+	mt.add_argument("--metal-threshold", type=float, help="0-1: lower to call more bright grey texels metal (default 0.85)")
+	mt.add_argument("--ao-strength", type=float)
+	mt.add_argument("--ao-radius", type=float)
+	mt.add_argument("--work-edge", type=int, help="reduce bigger photos to this side first (default 2048)")
+	mt.add_argument("--model", action="append", metavar="[MAP[:CH],...=]MODEL.onnx",
+		help="take maps from a local ONNX model (repeatable), e.g. normal=nrm.onnx or height:0,roughness:1=net.onnx")
+	mt.add_argument("--tile", type=int, help="--model: tile size (default 512)")
+	mt.add_argument("--overlap", type=int, help="--model: context pixels around each tile (default 16)")
+	mt.add_argument("--format", choices=(*matgen.IMAGE_FORMATS, "none"), default="png", help="image files (none: GX only)")
+	mt.add_argument("--bits", type=int, choices=(8, 16), default=8)
+	mt.add_argument("--quality", type=int, default=95)
+	mt.add_argument("--lit-preview", action="store_true", help="also write <name>_lit.png")
+	mt.add_argument("--settings", metavar="JSON")
+	mt.add_argument("--save-settings", metavar="JSON")
+	mt.set_defaults(fn=_material)
 
 	h = sub.add_parser("hdr", help="EXR/HDR/PFM to tone-mapped textures, overbright lightmaps or GX sphere maps")
 	h.add_argument("inputs", nargs="+", help="HDR images (also any 8-bit image), folders or globs")

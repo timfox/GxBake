@@ -24,6 +24,8 @@ panda = ["panda3d>=1.10"]
 images = ["pillow-heif>=0.18", "OpenEXR>=3.3", "resvg-py>=0.2", "psd-tools>=1.9", "rawpy>=0.21", "texture2ddecoder>=1.0.4"]
 # JPEG XL through pillow-jxl-plugin, which is GPL-3.0: kept out of `images` and of the MIT executable
 jxl = ["pillow-jxl-plugin>=1.3"]
+# learned material maps from your own ONNX models (gxbake material --model), CPU only, nothing downloaded
+ai = ["onnxruntime>=1.17"]
 gui = ["PySide6>=6.6", "gxbake[models]", "gxbake[images]"]
 dev = ["pytest>=8", "pyinstaller>=6.6", "PySide6>=6.6", "gxbake[models]", "gxbake[panda]", "gxbake[images]"]
 
