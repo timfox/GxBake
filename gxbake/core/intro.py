@@ -97,6 +97,7 @@ def build(
 	append: bool = False,
 	ffmpeg: str | None = None,
 	log: Callable[[str], None] = print,
+	legacy: bool = False,
 ) -> IntroResult:
 	"""Convert each clip into <gamedir>/media and list them, in order, in StartupVids.txt."""
 	sources = [Path(s) for s in sources]
@@ -126,11 +127,11 @@ def build(
 	for src, name in zip(sources, names):
 		clip = IntroClip(name, src, out / f"{name}.gcvid")
 		info = media.build_gcvid_companion(src, clip.video, width=width, height=height, fps_num=fps,
-			fps_den=1, rgb565=True, ffmpeg=ffmpeg, log=log)
+			fps_den=1, rgb565=True, ffmpeg=ffmpeg, log=log, legacy=legacy)
 		clip.frames = int(info.get("frames", 0)) if isinstance(info, dict) else 0
 		clip.bytes = clip.video.stat().st_size
 		pcm = out / f"{name}.gcpcm"
-		if audio and media.build_gcpcm_companion(src, pcm, ffmpeg=ffmpeg, log=log):
+		if audio and media.build_gcpcm_companion(src, pcm, ffmpeg=ffmpeg, log=log, legacy=legacy):
 			clip.audio = pcm
 			clip.bytes += pcm.stat().st_size
 		elif pcm.exists():

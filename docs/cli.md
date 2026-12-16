@@ -22,6 +22,7 @@ build or CI job.
 | [`ff7`](#gxbake-ff7) | look inside Final Fantasy VII field and battle models (.hrc, .p, .a, .tex, <base>aa) |
 | [`ffxi`](#gxbake-ffxi) | look inside Final Fantasy XI DATs, sounds and file tables |
 | [`validate`](#gxbake-validate) | check a staged gamedir like the disc builder does |
+| [`endian`](#gxbake-endian) | check that GameCube-native files are big-endian (and the little-endian ones are by spec) |
 | [`budget`](#gxbake-budget) | per-map memory report against the GameCube port's windows |
 | [`fit`](#gxbake-fit) | trim a .gct's top mips until it fits the world texture budget |
 | [`sfx`](#gxbake-sfx) | shrink WAVs under the port's per-file sound cap (20 KiB gameplay, 48 KiB menu) |
@@ -65,10 +66,10 @@ gxbake convert paths [paths ...] --output OUTPUT [--max-edge MAX_EDGE] [--no-mip
     [--ffxi-scale FFXI_SCALE] [--ffxi-yaw FFXI_YAW] [--ffxi-skeleton DAT] [--ffxi-music-wav]
     [--ff7-scale FF7_SCALE] [--ff7-yaw FF7_YAW] [--ff7-battle-scale FF7_BATTLE_SCALE] [--video-width
     VIDEO_WIDTH] [--video-height VIDEO_HEIGHT] [--video-fps VIDEO_FPS] [--video-format
-    {gcvid,thp,both}] [--fit-world] [--wt-pool WT_POOL] [--wad-dir WAD_DIR] [--game-dir DIR_OR_VPK]
-    [--map-texture-max MAP_TEXTURE_MAX] [--map-disp-power {0,1,2,3,4}] [--map-vis-merge LEAVES]
-    [--no-map-hulls] [--no-map-shadows] [--no-map-props] [--cache CACHE] [--no-sky-detect]
-    [--sky-yaw SKY_YAW] [--sky-fov SKY_FOV] [--sky-exposure SKY_EXPOSURE]
+    {gcvid,thp,both}] [--legacy-gcvid] [--fit-world] [--wt-pool WT_POOL] [--wad-dir WAD_DIR]
+    [--game-dir DIR_OR_VPK] [--map-texture-max MAP_TEXTURE_MAX] [--map-disp-power {0,1,2,3,4}]
+    [--map-vis-merge LEAVES] [--no-map-hulls] [--no-map-shadows] [--no-map-props] [--cache CACHE]
+    [--no-sky-detect] [--sky-yaw SKY_YAW] [--sky-fov SKY_FOV] [--sky-exposure SKY_EXPOSURE]
 ```
 
 | Argument | Default | Description |
@@ -112,6 +113,7 @@ gxbake convert paths [paths ...] --output OUTPUT [--max-edge MAX_EDGE] [--no-mip
 | `--video-height VIDEO_HEIGHT` | `240` | GCVID frame height |
 | `--video-fps VIDEO_FPS` | `15` | GCVID frame rate |
 | `--video-format {gcvid,thp,both}` | `gcvid` | videos become .gcvid + .gcpcm (the port's player today), .thp (the SDK movie format; see gxbake video), or both |
+| `--legacy-gcvid` |  | write little-endian GCV2/GCPA .gcvid/.gcpcm for port builds whose intro player predates the big-endian GCV3/GCPB |
 | `--fit-world` |  | trim world texture packs' top mips until they fit the engine's MEM1 pool |
 | `--wt-pool WT_POOL` | `448K` | pool size for --fit-world |
 | `--wad-dir WAD_DIR` |  | extra WAD search folder (repeatable) |
@@ -227,6 +229,20 @@ gxbake validate path
 | Argument | Default | Description |
 | --- | --- | --- |
 | `path` |  | staged gamedir |
+
+## `gxbake endian`
+
+Check that GameCube-native files are big-endian (and the little-endian ones are by spec).
+
+```
+gxbake endian paths [paths ...] [--all] [--json]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `paths` … |  | files or staged folders |
+| `--all` |  | list every checked file, not only the byte-swapped ones |
+| `--json` |  |  |
 
 ## `gxbake budget`
 
@@ -630,7 +646,7 @@ Startup bumpers: clips to .gcvid + .gcpcm, listed in order in media/StartupVids.
 
 ```
 gxbake intro [inputs ...] --output OUTPUT [--name NAME] [--size WxH] [--fps FPS] [--no-audio]
-    [--append] [--list] [--off] [--json]
+    [--legacy-gcvid] [--append] [--list] [--off] [--json]
 ```
 
 | Argument | Default | Description |
@@ -641,6 +657,7 @@ gxbake intro [inputs ...] --output OUTPUT [--name NAME] [--size WxH] [--fps FPS]
 | `--size WxH` | `320x240` | frame size, multiples of 8, at most 320x240 (what the port uploads) |
 | `--fps FPS` | `15` | frame rate the clip is resampled to |
 | `--no-audio` |  | skip the .gcpcm sound track |
+| `--legacy-gcvid` |  | write little-endian GCV2/GCPA for port builds whose intro player predates the big-endian GCV3/GCPB |
 | `--append` |  | add to the clips already listed instead of replacing them |
 | `--list` |  | show the playlist and which files each entry has |
 | `--off` |  | write an empty playlist: no intro, straight to the menu |

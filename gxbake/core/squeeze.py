@@ -366,7 +366,7 @@ def adpcm_for(pcm: "np.ndarray", rate: int, preview_s: float | None = None) -> t
 
 
 def read_gcpcm(data: bytes) -> tuple[int, "np.ndarray"]:
-	rate, ch, width, size = struct.unpack_from("<IHHI", data, 4)
+	rate, ch, width, size = struct.unpack_from(">IHHI" if data[:4] == b"GCPB" else "<IHHI", data, 4)
 	pcm = np.frombuffer(data, ">i2", size // 2, 16).reshape(-1, ch)
 	return rate, pcm
 
@@ -466,7 +466,7 @@ def analyse_file(path: Path, rel: str, opt: SqueezeOptions) -> list[Saving]:
 		size, db = adpcm_for(pcm, snd.rate)
 		out.append(Saving("DSP ADPCM sound", False, "MEM1 sfx cache + ARAM sfx", rel, before, size,
 			_fmt_db(db), f"{snd.rate} Hz {snd.width * 8}-bit", db))
-	elif ext == ".gcpcm" and data[:4] == b"GCPA" and opt.on("adpcm"):
+	elif ext == ".gcpcm" and data[:4] in (b"GCPA", b"GCPB") and opt.on("adpcm"):
 		rate, pcm = read_gcpcm(data)
 		size, db = adpcm_for(pcm, rate, opt.adpcm_preview_s)
 		out.append(Saving("DSP ADPCM sound", False, "disc stream bandwidth", rel, pcm.nbytes, size, _fmt_db(db),
@@ -648,7 +648,7 @@ def apply(root: Path, out: Path, opt: SqueezeOptions | None = None, emit: bool =
 						None if snd.loop_end is None else snd.loop_end - 1)
 					suffix = ".dsp" if snd.channels == 1 else f".{'LR'[c] if snd.channels == 2 else c}.dsp"
 					extra[str(Path(rel).with_suffix(suffix))] = st.to_dsp()
-		elif ext == ".gcpcm" and data[:4] == b"GCPA" and opt.on("adpcm"):
+		elif ext == ".gcpcm" and data[:4] in (b"GCPA", b"GCPB") and opt.on("adpcm"):
 			rate, pcm = read_gcpcm(data)
 			for c in range(pcm.shape[1]):
 				st = dspadpcm.encode(pcm[:, c], rate)

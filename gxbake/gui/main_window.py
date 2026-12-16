@@ -311,6 +311,11 @@ class SettingsPanel(QWidget):
 		self.vaudio.setToolTip("GCVID: a .gcpcm next to it. THP: stereo DSP ADPCM inside the .thp.")
 		self.vaudio.setChecked(settings.video_audio)
 		f.addRow(self.vaudio)
+		self.legacy_media = QCheckBox("Legacy little-endian GCVID (GCV2/GCPA)")
+		self.legacy_media.setToolTip("Only for port builds whose intro player predates the big-endian GCV3/GCPB. "
+			"Everything else GxBake writes for the GameCube is big-endian.")
+		self.legacy_media.setChecked(settings.legacy_media)
+		f.addRow(self.legacy_media)
 		self.vformat = self._combo(["gcvid", "thp", "both"], settings.video_format)
 		self.vformat.setToolTip("What Convert makes from videos: .gcvid (RGB565 delta, the port's player today), "
 			".thp (the GameCube SDK movie format: JPEG + DSP ADPCM, far smaller), or both. "
@@ -370,7 +375,7 @@ class SettingsPanel(QWidget):
 		for w in (self.max_edge, self.alpha, self.resample, self.sky, self.mdl_edge, self.spr_scale, self.model_up, self.model_skin,
 				self.vformat, self.thp_rate):
 			w.currentTextChanged.connect(self._sync)
-		for w in (self.mipmaps, self.pack, self.raw_cmp, self.lean_mesh, self.skin_comp, self.vaudio, self.model_full,
+		for w in (self.mipmaps, self.pack, self.raw_cmp, self.lean_mesh, self.skin_comp, self.vaudio, self.legacy_media, self.model_full,
 				self.model_static, self.model_clips, self.model_blend, self.sky_detect):
 			w.toggled.connect(self._sync)
 		for w in (self.threshold, self.vw, self.vh, self.fps, self.model_scale, self.model_fps, self.rose_scale, self.rose_yaw,
@@ -453,6 +458,7 @@ class SettingsPanel(QWidget):
 		s.video_height = self.vh.value()
 		s.video_fps = self.fps.value()
 		s.video_audio = self.vaudio.isChecked()
+		s.legacy_media = self.legacy_media.isChecked()
 		s.video_format = self.vformat.currentText()
 		s.thp_box_width = self.thp_w.value()
 		s.thp_box_height = self.thp_h.value()
@@ -980,6 +986,13 @@ class MainWindow(QMainWindow):
 			self.written[w.rel] = w.size
 		total = sum(w.size for w in written)
 		self.log(f"--- wrote {len(written)} file(s), {audit.human_bytes(total)} → {out}")
+		from ..core import byteorder
+
+		found = [byteorder.check_file(out / w.rel, w.rel) for w in written if (out / w.rel).is_file()]
+		big = sum(f.ok and f.order == byteorder.BIG for f in found)
+		self.log(f"--- byte order: {big} GameCube file(s) big-endian, "
+			f"{sum(f.order not in (byteorder.BIG, 'unchecked') for f in found)} little-endian by spec or legacy request"
+			+ "".join(f"\n    {e}" for e in byteorder.errors(found)))
 		self.statusBar().showMessage(f"Wrote {len(written)} files to {out}", 8000)
 
 	def _convert_finished(self):

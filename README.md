@@ -31,7 +31,7 @@ GxBake wraps the GX pipeline from the Xash3D GameCube port (`scripts/build-gamec
 | Final Fantasy XI (PC): ROM `.DAT` models (NPCs, monsters, equipment, weapons), `.ffximdl` manifests, `.spw` / `.bgw` sounds, zone DATs (MZB/MMB) | studio models with skeleton and motions; sound effects as fitted `sound/ffxi/<name>.wav`, music as `media/<name>.gcpcm`; zones as OBJ + PNG (`gxbake ffxi --obj`) for a map editor | `ffxi.import_ffxi`, `ffxi.sound_to_wav`, `ffxi.zone_to_obj` |
 | Final Fantasy VII (PC): field models (`.hrc` + `.rsd` + `.p` + `.tex`, `.a` animations), `.ff7mdl` manifests, lone `.p` models, battle models (`<base>aa` skeletons with their parts, textures and `<base>da` animation packs); `.lgp` archives through `gxbake extract` | studio models, one per skeleton | `ff7.import_ff7` |
 | Video: any codec and container FFmpeg reads (MP4, MKV, MOV, AVI, WebM, MPEG, WMV, FLV, Bink, Smacker, RoQ, PlayStation STR…) | `media/<name>.thp`: THP, the GameCube SDK's movie format (4:2:0 JPEG frames + stereo DSP ADPCM), sized, frame-rate-limited and size-capped; see [docs/video.md](docs/video.md) | `thp.convert` (`gxbake video`, **Convert Video…**) |
-| Video, for the port's current player | `media/<name>.gcvid` (RGB565 delta) and `.gcpcm` (the default for `convert`; `--video-format thp\|both` switches) | `build_gcvid_companion`, `build_gcpcm_companion` |
+| Video, for the port's current player | `media/<name>.gcvid` (big-endian GCV3: RGB565 delta in GX tile order) and `.gcpcm` (the default for `convert`; `--video-format thp\|both` switches) | `build_gcvid_companion`, `build_gcpcm_companion` |
 | Startup intro bumpers (any videos, in play order) | `media/<name>.gcvid` + `.gcpcm` for each, and `media/StartupVids.txt` listing them the way `cl_video.c` reads it; see [docs/video.md](docs/video.md#startup-intro-bumpers) | `intro.build` (`gxbake intro`, `[[intro]]` in a `gxbake.toml`) |
 | Camera paths: glTF/GLB cameras (with parent rigs and animated FOV), Collada/FBX camera nodes through Assimp, JSON or CSV keys (a Blender export script is in the docs), GoldSrc `trigger_camera` + `path_corner` | `media/<name>.gcam`: position, rotation and FOV keyframe tracks, reduced to tolerances in units and degrees, s16 fixed point or f32, read by `port/gc_cam.c` into GX matrices or GoldSrc view angles; see [docs/camera.md](docs/camera.md) | `camera.convert` (`gxbake camera`, `[[camera]]` in a `gxbake.toml`) |
 | Audio (WAV, MP3, OGG, FLAC, AIFF, VOC, Opus…) | `media/<name>.gcpcm` (48 kHz stereo, s16 big-endian); PCM WAV needs no ffmpeg | `build_gcpcm_companion` |
@@ -298,6 +298,7 @@ gxbake            # opens the app
 gxbake convert path/to/valve -o out --cache ~/.cache/gxbake
 gxbake inspect path/to/file.gct
 gxbake validate staged/valve   # same checks as the disc builder
+gxbake endian staged/valve     # GameCube files big-endian? (see docs/byte-order.md)
 gxbake budget staged/valve     # per-map memory report
 gxbake extract hl2_misc_dir.vpk -o unpacked --match 'models/*' --match 'materials/*'
 gxbake pack list staged/valve/media/wt_c1a0.gct --sort size
@@ -320,7 +321,7 @@ pip install -e ".[dev]"
 pyinstaller packaging/gxbake.spec    # → dist/GxBake (GxBake.exe on Windows, GxBake.app on macOS)
 ```
 
-The executable opens the app when run with no arguments or with file paths. With a subcommand (`convert`, `inspect`, `validate`, `budget`, `fit`, `sfx`, `disc`, `slim`, `pack`, `sky`, `extract`, `vbf`, `formats`, `decode`) it runs as the CLI. The `build` GitHub workflow runs the tests and builds the executable for Linux, Windows and macOS on every push.
+The executable opens the app when run with no arguments or with file paths. With a subcommand (`convert`, `inspect`, `validate`, `endian`, `budget`, `fit`, `sfx`, `disc`, `slim`, `pack`, `sky`, `extract`, `vbf`, `formats`, `decode`) it runs as the CLI. The `build` GitHub workflow runs the tests and builds the executable for Linux, Windows and macOS on every push.
 
 ## Layout
 
