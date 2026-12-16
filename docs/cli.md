@@ -36,6 +36,7 @@ build or CI job.
 | [`yaz0`](#gxbake-yaz0) | Yaz0-compress files (Nintendo LZ), or decompress with -d |
 | [`sky`](#gxbake-sky) | turn a panorama, cubemap cross/strip, photo or six faces into the port's sky sides |
 | [`video`](#gxbake-video) | convert any video FFmpeg reads to a THP movie (the GameCube SDK's format: JPEG + DSP ADPCM) |
+| [`intro`](#gxbake-intro) | startup bumpers: clips to .gcvid + .gcpcm, listed in order in media/StartupVids.txt |
 | [`pack`](#gxbake-pack) | list, extract, build and edit .gct texture packs |
 | [`auto`](#gxbake-auto) | images to GX textures with the format and size picked automatically (TPL/BTI/GCT) |
 | [`pbr`](#gxbake-pbr) | bake PBR material sets (albedo/normal/roughness/metal/AO/height/emissive, glTF) for TEV |
@@ -533,6 +534,28 @@ gxbake video inputs [inputs ...] --output OUTPUT [--max WxH] [--size WxH] [--str
 | `--no-audio` |  | video only |
 | `--start START` |  | start this many seconds in |
 | `--duration DURATION` |  | convert this many seconds (0: to the end) |
+| `--json` |  | print the results as JSON |
+
+## `gxbake intro`
+
+Startup bumpers: clips to .gcvid + .gcpcm, listed in order in media/StartupVids.txt.
+
+```
+gxbake intro [inputs ...] --output OUTPUT [--name NAME] [--size WxH] [--fps FPS] [--no-audio]
+    [--append] [--list] [--off] [--json]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `inputs` … |  | clips in play order (any video FFmpeg reads) |
+| `-o OUTPUT`, `--output OUTPUT` |  | **Required.** the game folder (writes into its media/) |
+| `--name NAME` |  | playlist name for each clip, in order (default: the file's stem, lower case) (repeatable) |
+| `--size WxH` | `320x240` | frame size, multiples of 8, at most 320x240 (what the port uploads) |
+| `--fps FPS` | `15` | frame rate the clip is resampled to |
+| `--no-audio` |  | skip the .gcpcm sound track |
+| `--append` |  | add to the clips already listed instead of replacing them |
+| `--list` |  | show the playlist and which files each entry has |
+| `--off` |  | write an empty playlist: no intro, straight to the menu |
 | `--json` |  | print the results as JSON |
 
 ## `gxbake pack`
