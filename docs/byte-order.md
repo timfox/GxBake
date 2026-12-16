@@ -16,17 +16,17 @@ big-endian, and checks that it did.
 | `.thp` movies, `.dsp` ADPCM | `thp.write_thp`, `dspadpcm` |
 | `.gcam` camera tracks, `.gclm` lightmap tables | `camera.write_gcam`, `radiosity.gclm_bytes` |
 | Yaz0 (`.yaz0`, `.szs`, or any file squeezed in place) | `yaz0.compress` |
-| `.gcpcm` PCM samples | `media` (the 16-byte header is not: see below) |
+| `.gcvid` v3 (`GCV3`: header, offsets, tile indices, RGB565 texels in GX tile order) | `media.encode_gcvid` |
+| `.gcpcm` (`GCPB` header and s16 samples) | `media.gcpcm_bytes` |
 
 ## What is little-endian, on purpose
 
 * **PC formats, by their specification**: GoldSrc `.mdl`, `.bsp`, `.spr`, `.wad`, Quake
   `.lmp`, RIFF `.wav`. Xash3D loads these through its `LittleLong`/`LittleShort` path on
   every platform, so the port expects them exactly as the PC tools write them.
-* **`.gcvid` and the `.gcpcm` header**: the port's intro player
-  (`engine/client/avi/avi_gc.c`) reads them with `AVI_RL32`/`AVI_RL16`, and uploads
-  `.gcvid` RGB565 pixels as little-endian. Making these big-endian needs that reader
-  changed at the same time.
+* **Legacy `.gcvid`/`.gcpcm` (`GCV2`/`GCPA`)**, only when asked for with `--legacy-gcvid`.
+  These are for port builds whose intro player (`engine/client/avi/avi_gc.c`) predates
+  `GCV3`/`GCPB`. The patched player reads both.
 
 The list with reasons is `byteorder.LE_SPEC_WRITERS` in
 [`gxbake/core/byteorder.py`](../gxbake/core/byteorder.py).

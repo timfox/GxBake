@@ -12,10 +12,8 @@ exception is explicit rather than an accident:
 * PC formats whose specification is little-endian (GoldSrc .mdl/.bsp/.spr/.wad,
   RIFF .wav, Quake .lmp). Xash3D loads them through its LittleLong/LittleShort
   path on every platform, so rewriting them big-endian would break the engine.
-* .gcvid/.gcpcm headers, and .gcvid's RGB565 pixels and tile indices: the
-  port's intro player (engine/client/avi/avi_gc.c) reads them with AVI_RL32 /
-  AVI_RL16. .gcpcm's samples are already big-endian. Changing those needs the
-  port's reader changed in step.
+* The legacy .gcvid/.gcpcm versions (GCV2, GCPA), written only when asked for
+  (--legacy-gcvid), for port builds whose intro player predates GCV3/GCPB.
 
 Three ways the rule is held:
 
@@ -39,7 +37,7 @@ from typing import Callable
 
 BIG = "big"
 LITTLE_SPEC = "little (format specification)"
-LITTLE_PORT = "little (port reader contract)"
+LITTLE_LEGACY = "little (legacy GCV2/GCPA, written only on request)"
 
 # Modules allowed to produce little-endian bytes, and why: PC formats written to their
 # specification, the port's two little-endian readers, and in-memory handling of
@@ -58,7 +56,7 @@ LE_SPEC_WRITERS: dict[str, str] = {
 	"vsnd.py": "RIFF WAV is little-endian by specification",
 	"quake.py": "Quake .lmp/.spr/.mdl are little-endian by specification",
 	"vbf.py": "VBF (SRYK) archives are little-endian by specification",
-	"media.py": ".gcvid/.gcpcm headers: the port's avi_gc.c reads them with AVI_RL32/AVI_RL16",
+	"media.py": "legacy GCV2/GCPA (legacy=True) for port builds older than the big-endian intro player",
 	"gct.py": "host-only encode cache entries (never staged); .gct itself is big-endian",
 	"project.py": "magic comparison against a little-endian source header (Quake BSP version)",
 	"camera.py": "reads little-endian sources; .gcam itself is big-endian",
@@ -71,7 +69,7 @@ LE_SPEC_WRITERS: dict[str, str] = {
 FORMATS: dict[str, str] = {
 	".gct": BIG, ".gsk": BIG, ".gsv": BIG, ".gcam": BIG, ".gclm": BIG, ".gxm": BIG,
 	".tpl": BIG, ".bti": BIG, ".thp": BIG, ".dsp": BIG, ".yaz0": BIG, ".szs": BIG, ".cmp": BIG,
-	".gcvid": LITTLE_PORT, ".gcpcm": LITTLE_PORT,
+	".gcvid": BIG, ".gcpcm": BIG,
 	".mdl": LITTLE_SPEC, ".bsp": LITTLE_SPEC, ".spr": LITTLE_SPEC, ".wad": LITTLE_SPEC,
 	".wav": LITTLE_SPEC, ".lmp": LITTLE_SPEC,
 }
@@ -230,25 +228,35 @@ def _gclm(d: bytes) -> str | None:
 	return _swapped(sane(False), sane(True), "GCLM version/offsets")
 
 
-def _gcvid(d: bytes) -> str | None:	# little-endian by the port's contract: check that it is
+def _gcvid(d: bytes) -> str | None:
 	if e := _need(d, 28):
 		return e
-	if d[:4] != b"GCV2":
-		return f"magic {d[:4]!r}, expected b'GCV2'"
-	w, h, n = _u32(d, 4, True), _u32(d, 8, True), _u32(d, 20, True)
-	if 0 < w <= 4096 and 0 < h <= 4096 and 0 < n and 28 + 4 * n <= len(d):
-		return None
-	return "GCV2 header is not the little-endian layout avi_gc.c reads"
+	if d[:4] not in (b"GCV3", b"GCV2"):
+		return f"magic {d[:4]!r}, expected b'GCV3'"
+	le = d[:4] == b"GCV2"
+
+	def sane(le: bool) -> bool:
+		w, h, n = _u32(d, 4, le), _u32(d, 8, le), _u32(d, 20, le)
+		return 0 < w <= 4096 and 0 < h <= 4096 and 0 < n and 28 + 4 * n <= len(d)
+	if le:
+		return None if sane(True) else "GCV2 header is not the little-endian layout it declares"
+	return _swapped(sane(False), sane(True), "GCV3 header")
 
 
 def _gcpcm(d: bytes) -> str | None:
 	if e := _need(d, 16):
 		return e
-	if d[:4] != b"GCPA":
-		return f"magic {d[:4]!r}, expected b'GCPA'"
-	if _u32(d, 4, True) == 48000 and _u16(d, 8, True) == 2 and _u16(d, 10, True) == 2 and _u32(d, 12, True) <= len(d) - 16:
-		return None
-	return "GCPA header is not the little-endian layout avi_gc.c reads"
+	if d[:4] not in (b"GCPB", b"GCPA"):
+		return f"magic {d[:4]!r}, expected b'GCPB'"
+
+	def sane(le: bool) -> bool:
+		return _u32(d, 4, le) == 48000 and _u16(d, 8, le) == 2 and _u16(d, 10, le) == 2 and _u32(d, 12, le) <= len(d) - 16
+	if d[:4] == b"GCPA":
+		return None if sane(True) else "GCPA header is not the little-endian layout it declares"
+	return _swapped(sane(False), sane(True), "GCPB header")
+
+
+LEGACY_MAGICS = {b"GCV2", b"GCPA"}
 
 
 CHECKS: dict[str, Callable[[bytes], str | None]] = {
@@ -277,6 +285,8 @@ def check_bytes(name: str, data: bytes) -> Finding:
 	order = FORMATS.get(ext)
 	if order is None:
 		return Finding(name, "unchecked", True)
+	if data[:4] in LEGACY_MAGICS:
+		order = LITTLE_LEGACY
 	fn = CHECKS.get(ext)
 	err = fn(data) if fn else None
 	return Finding(name, order, err is None, err or "")

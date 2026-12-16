@@ -89,6 +89,7 @@ def _convert(args) -> int:
 	s.ff7_battle_scale = args.ff7_battle_scale
 	s.video_width, s.video_height, s.video_fps = args.video_width, args.video_height, args.video_fps
 	s.video_format = args.video_format
+	s.legacy_media = args.legacy_gcvid
 	s.sky_yaw, s.sky_fov, s.sky_exposure = args.sky_yaw, args.sky_fov, args.sky_exposure
 	s.detect_panoramas = not args.no_sky_detect
 	proj = Project(s)
@@ -359,7 +360,7 @@ def _endian(args) -> int:
 				print(f)
 		bad = sum(not f.ok for f in found)
 		big = sum(f.ok and f.order == byteorder.BIG for f in found)
-		print(f"{len(found)} file(s): {big} big-endian, {len(found) - big - bad} little-endian by spec or port reader, "
+		print(f"{len(found)} file(s): {big} big-endian, {len(found) - big - bad} little-endian by spec or legacy request, "
 			f"{bad} byte-swapped")
 	return 1 if any(not f.ok for f in found) else 0
 
@@ -799,7 +800,7 @@ def _adpcm(args) -> int:
 	rc = 0
 	for p in map(Path, args.paths):
 		data = p.read_bytes()
-		if data[:4] == b"GCPA":
+		if data[:4] in (b"GCPA", b"GCPB"):
 			rate, pcm = squeeze.read_gcpcm(data)
 			loop = (None, None)
 		else:
@@ -885,7 +886,7 @@ def _intro(args) -> int:
 	quiet = (lambda m: None) if args.json else print
 	try:
 		res = intro.build([Path(p) for p in args.inputs], gamedir, names=args.name, width=width, height=height,
-			fps=args.fps, audio=not args.no_audio, append=args.append, log=quiet)
+			fps=args.fps, audio=not args.no_audio, append=args.append, log=quiet, legacy=args.legacy_gcvid)
 	except (OSError, ValueError) as exc:
 		print(f"error: {exc}", file=sys.stderr)
 		return 1
@@ -1550,6 +1551,8 @@ def build_parser() -> argparse.ArgumentParser:
 	c.add_argument("--video-fps", type=int, default=15, help="GCVID frame rate")
 	c.add_argument("--video-format", choices=("gcvid", "thp", "both"), default="gcvid",
 		help="videos become .gcvid + .gcpcm (the port's player today), .thp (the SDK movie format; see gxbake video), or both")
+	c.add_argument("--legacy-gcvid", action="store_true",
+		help="write little-endian GCV2/GCPA .gcvid/.gcpcm for port builds whose intro player predates the big-endian GCV3/GCPB")
 	c.add_argument("--fit-world", action="store_true",
 		help="trim world texture packs' top mips until they fit the engine's MEM1 pool")
 	c.add_argument("--wt-pool", default="448K", help="pool size for --fit-world")
@@ -1842,6 +1845,8 @@ def build_parser() -> argparse.ArgumentParser:
 		help="frame size, multiples of 8, at most 320x240 (what the port uploads)")
 	it.add_argument("--fps", type=int, default=15, help="frame rate the clip is resampled to")
 	it.add_argument("--no-audio", action="store_true", help="skip the .gcpcm sound track")
+	it.add_argument("--legacy-gcvid", action="store_true",
+		help="write little-endian GCV2/GCPA for port builds whose intro player predates the big-endian GCV3/GCPB")
 	it.add_argument("--append", action="store_true", help="add to the clips already listed instead of replacing them")
 	it.add_argument("--list", action="store_true", help="show the playlist and which files each entry has")
 	it.add_argument("--off", action="store_true", help="write an empty playlist: no intro, straight to the menu")

@@ -179,14 +179,94 @@ def test_byte_swapped_headers_are_caught(outputs):
 	assert "little-endian" in f.message
 
 
-def test_little_endian_by_spec_and_port_contract(tmp_path):
+def test_little_endian_by_spec_and_legacy_media(tmp_path):
 	from gxbake.core import media
 
 	assert byteorder.check_bytes("x.mdl", b"IDST" + bytes(300)).order == byteorder.LITTLE_SPEC
-	pcm = np.zeros(4800 * 2, "<i2").tobytes()
-	media._write_gcpcm(pcm, tmp_path / "a.gcpcm", log=lambda s: None)
-	f = byteorder.check_file(tmp_path / "a.gcpcm", "a.gcpcm")
-	assert f.ok and f.order == byteorder.LITTLE_PORT
+	pcm = np.arange(-4800, 4800, dtype="<i2").tobytes()
+	big = media.gcpcm_bytes(pcm)
+	f = byteorder.check_bytes("a.gcpcm", big)
+	assert f.ok and f.order == byteorder.BIG and big[:4] == b"GCPB"
+	assert not byteorder.check_bytes("a.gcpcm", _swap32(big, 4, 12)).ok
+	old = media.gcpcm_bytes(pcm, legacy=True)
+	f = byteorder.check_bytes("a.gcpcm", old)
+	assert f.ok and f.order == byteorder.LITTLE_LEGACY and old[:4] == b"GCPA"
+	assert big[16:] == old[16:]	# samples are big-endian in both
+	assert media.read_gcpcm_header(big)["bytes"] == media.read_gcpcm_header(old)["bytes"] == len(pcm)
+
+
+def _bgra_frames(n: int, w: int, h: int) -> list[bytes]:
+	rng = np.random.default_rng(3)
+	base = rng.integers(0, 256, (h, w, 4), dtype=np.uint8)
+	out = []
+	for k in range(n):
+		f = base.copy()
+		f[8:16, 8 * k % w:8 * k % w + 8] = 255 - k * 20	# one changed 8x8 tile per frame
+		out.append(f.tobytes())
+	return out
+
+
+def _expected_rgb565(bgra: bytes, w: int, h: int) -> "np.ndarray":
+	px = np.frombuffer(bgra, np.uint8).reshape(h, w, 4).astype(np.uint16)
+	return ((px[..., 2] >> 3) << 11) | ((px[..., 1] >> 2) << 5) | (px[..., 0] >> 3)
+
+
+def _decode_gcvid(data: bytes) -> list["np.ndarray"]:
+	"""A reference player: what the port's avi_gc.c does with GCV3 (and GCV2)."""
+	from gxbake.core import media
+
+	info = media.read_gcvid_header(data)
+	w, h, n = info["width"], info["height"], info["frames"]
+	o = ">" if info["version"] == 3 else "<"
+	offs = struct.unpack_from(f"{o}{n}I", data, 28)
+	base = 28 + 4 * n
+	tex = np.zeros(w * h, np.uint16)	# GX tile order when gx_tiled, else linear
+	frames = []
+	for off in offs:
+		p = base + off
+		if data[p] == 0:
+			tex[:] = np.frombuffer(data, o + "u2", w * h, p + 1)
+		else:
+			cnt = struct.unpack_from(o + "H", data, p + 1)[0]
+			q = p + 3
+			for _ in range(cnt):
+				k = struct.unpack_from(o + "H", data, q)[0]
+				t = np.frombuffer(data, o + "u2", 64, q + 2)
+				tx, ty = k % (w // 8), k // (w // 8)
+				if info["gx_tiled"]:	# 2 x 64-byte copies: blocks (TL, TR), then (BL, BR) one block row down
+					blk = (ty * 2 * (w // 4) + tx * 2) * 16
+					tex[blk:blk + 32] = t[:32]
+					tex[blk + (w // 4) * 16:blk + (w // 4) * 16 + 32] = t[32:]
+				else:
+					lin = tex.reshape(h, w)
+					lin[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8] = t.reshape(8, 8)
+				q += 2 + 128
+		img = tex.reshape(h // 4, w // 4, 4, 4).transpose(0, 2, 1, 3).reshape(h, w) if info["gx_tiled"] else tex.reshape(h, w)
+		frames.append(img.copy())
+	return frames
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_gcvid_v3_is_big_endian_gx_tiled_and_decodes(legacy):
+	from gxbake.core import media
+
+	w, h = 64, 48
+	src = _bgra_frames(5, w, h)
+	data = media.encode_gcvid(src, w, h, legacy=legacy)
+	info = media.read_gcvid_header(data)
+	assert data[:4] == (b"GCV2" if legacy else b"GCV3")
+	assert info["gx_tiled"] is (not legacy) and info["frames"] == 5
+	f = byteorder.check_bytes("a.gcvid", data)
+	assert f.ok and f.order == (byteorder.LITTLE_LEGACY if legacy else byteorder.BIG)
+	for got, bgra in zip(_decode_gcvid(data), src):
+		assert np.array_equal(got, _expected_rgb565(bgra, w, h))
+	first = media.gcvid_first_frame(data)
+	assert first.shape == (h, w, 4)
+	if not legacy:
+		assert not byteorder.check_bytes("a.gcvid", _swap32(data, 4, 8, 20)).ok
+		# the keyframe is the GX_TF_RGB565 texture itself: the first 4x4 block is rows 0-3, columns 0-3
+		block = np.frombuffer(data, ">u2", 16, 28 + 4 * 5 + 1).reshape(4, 4)
+		assert np.array_equal(block, _expected_rgb565(src[0], w, h)[:4, :4])
 
 
 def test_check_tree_and_enforce(tmp_path, outputs):

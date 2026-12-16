@@ -154,6 +154,7 @@ class Settings:
 	video_fps: int = media.GCVID_FPS_NUM
 	video_still_frame: int = media.GCVID_STILL_FRAME_INDEX
 	video_audio: bool = True
+	legacy_media: bool = False	# write little-endian GCV2/GCPA for ports whose intro player predates GCV3/GCPB
 	video_format: str = "gcvid"	# convert videos to: gcvid (the port's player today), thp, or both
 	thp_box_width: int = thp.DEFAULT_BOX[0]	# THP: fit inside this box, keeping the aspect
 	thp_box_height: int = thp.DEFAULT_BOX[1]
@@ -849,7 +850,7 @@ class Project:
 			if pcm is None:
 				raise ValueError("could not resample the decoded music")
 			rel = f"media/{asset.stem}.gcpcm"
-			media._write_gcpcm(pcm, out_dir / rel, log)
+			media._write_gcpcm(pcm, out_dir / rel, log, self.settings.legacy_media)
 			emit_file(asset, rel)
 			return
 		data, rep = sfx.fit_wav_bytes(wav)
@@ -1075,9 +1076,10 @@ class Project:
 							asset.path, out_dir / rel,
 							width=s.video_width, height=s.video_height,
 							fps_num=s.video_fps, fps_den=1,
-							still_frame_index=s.video_still_frame, rgb565=True, log=log)
+							still_frame_index=s.video_still_frame, rgb565=True, log=log, legacy=s.legacy_media)
 						emit_file(asset, rel)
-						if s.video_audio and media.build_gcpcm_companion(asset.path, out_dir / f"media/{stem}.gcpcm", log=log):
+						if s.video_audio and media.build_gcpcm_companion(asset.path, out_dir / f"media/{stem}.gcpcm", log=log,
+								legacy=s.legacy_media):
 							emit_file(asset, f"media/{stem}.gcpcm")
 				elif asset.kind == Kind.AUDIO and asset.path.suffix.lower() == ".vsnd_c":
 					from . import vsnd
@@ -1087,7 +1089,7 @@ class Project:
 					self._ffxi_sound(asset, out_dir, emit, emit_file, log)
 				elif asset.kind == Kind.AUDIO:
 					rel = f"media/{stem}.gcpcm"
-					if media.build_gcpcm_companion(asset.path, out_dir / rel, log=log):
+					if media.build_gcpcm_companion(asset.path, out_dir / rel, log=log, legacy=s.legacy_media):
 						emit_file(asset, rel)
 				asset.status = f"Done ({audit.human_bytes(asset.output_size)})"
 				log(f"  done in {time.monotonic() - t0:.1f}s")

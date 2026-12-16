@@ -57,6 +57,7 @@ Manifest (TOML or JSON), paths relative to the manifest:
 	fps = 15
 	size = "320x240"        # at most what the port uploads
 	audio = true
+	legacy = false          # true: little-endian GCV2/GCPA for ports older than the GCV3/GCPB player
 	[[gi]]                  # GoldSrc BSPs → radiosity lightmaps (docs/gi.md)
 	inputs = ["maps/*.bsp"]
 	bounces = 3             # light bounces between surfaces
@@ -531,7 +532,7 @@ def intro_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path
 
 	def write_intro(placed, files=files):
 		res = intro.build(files, out, names=names, width=w, height=h, fps=int(g.get("fps", media.GCVID_FPS_NUM)),
-			audio=bool(g.get("audio", True)), log=lambda m: None)
+			audio=bool(g.get("audio", True)), legacy=bool(g.get("legacy", False)), log=lambda m: None)
 		written = [Written(res.playlist, res.playlist.stat().st_size, "playlist")]
 		for c in res.clips:
 			written += [Written(p, p.stat().st_size, k) for p, k in ((c.video, "gcvid"), (c.audio, "gcpcm")) if p]
