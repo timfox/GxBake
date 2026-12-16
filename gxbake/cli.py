@@ -12,7 +12,8 @@
 	gxbake adpcm <wav|gcpcm...> -o OUT
 	gxbake yaz0 <files...> [-d] [-o OUT]
 	gxbake sfx <wavs or folders...> -o OUT [--menu] [--truncate]
-	gxbake extract <archive.pak|_dir.vpk|.pk3> -o OUT [--match GLOB]
+	gxbake extract <archive.pak|_dir.vpk|.pk3|.vbf> -o OUT [--match GLOB]
+	gxbake vbf dump|tree|extract|unpack|pack <archive.vbf> ...
 	gxbake lumps <map.bsp|wd_<map>.gcd|<map>.gcmeta|folder...> [-o OUT] [--textures] [--json]
 	gxbake sky <panorama|cross|strip|six faces> -o OUT [--name NAME] [--yaw 270]
 	gxbake video <videos...> -o OUT [--max 512x448] [--quality 80] [--max-kbps N] [--max-size SIZE]
@@ -555,6 +556,148 @@ def _extract(args) -> int:
 	for p in args.archives:
 		total += archives.extract(Path(p), Path(args.output), args.match)
 	return 0 if total else 1
+
+
+def _vbf_read(args):
+	from .core import vbf
+
+	try:
+		return vbf.read(Path(args.archive), verify=not args.no_verify)
+	except (OSError, vbf.VBFError) as exc:
+		print(f"error: {exc}", file=sys.stderr)
+		return None
+
+
+def _vbf_dump(args) -> int:
+	from .core import vbf
+
+	arc = _vbf_read(args)
+	if arc is None:
+		return 1
+	if args.format == "json":
+		print(json.dumps({
+			"header_length": arc.header_length, "header_checksum_ok": arc.header_hash_ok,
+			"blocks": arc.block_total,
+			"files": [{"path": e.path, "size": e.size, "stored": e.stored_size, "offset": e.offset,
+				"first_block": e.start_block, "blocks": [b.kind for b in e.blocks],
+				"path_hash": e.hash.hex(), "path_hash_ok": e.hash_ok} for e in arc.entries],
+		}, indent=2))
+	else:
+		lines = vbf.tsv_lines(arc) if args.format == "tsv" else vbf.dump_lines(arc)
+		print("\n".join(lines))
+	return 0
+
+
+def _vbf_tree(args) -> int:
+	from .core import vbf
+
+	arc = _vbf_read(args)
+	if arc is None:
+		return 1
+	sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+	print("\n".join(vbf.tree_lines(arc)))
+	return 0
+
+
+def _vbf_extract(args) -> int:
+	from .core import vbf
+
+	arc = _vbf_read(args)
+	if arc is None:
+		return 1
+	entry = arc.find(args.entry)
+	if entry is None:
+		print(f"error: '{args.entry}' is not in {arc.path.name}", file=sys.stderr)
+		return 1
+	try:
+		chunks = vbf.iter_entry(arc, entry, args.skip or 0, args.length, args.raw)
+		if args.output:
+			with open(args.output, "wb") as out:
+				for c in chunks:
+					out.write(c)
+		else:
+			for c in chunks:
+				sys.stdout.buffer.write(c)
+			sys.stdout.buffer.flush()
+	except vbf.VBFError as exc:
+		print(f"error: {exc}", file=sys.stderr)
+		return 1
+	return 0
+
+
+def _vbf_unpack(args) -> int:
+	from .core import vbf
+
+	out = Path(args.output) if args.output else Path(args.archive).with_suffix("")
+	if out.exists() and not out.is_dir():
+		print(f"error: {out} is not a folder", file=sys.stderr)
+		return 1
+	try:
+		n = vbf.unpack(Path(args.archive), out, args.match)
+	except (OSError, vbf.VBFError) as exc:
+		print(f"error: {exc}", file=sys.stderr)
+		return 1
+	return 0 if n or not args.match else 1
+
+
+def _vbf_pack(args) -> int:
+	from .core import vbf
+
+	try:
+		files = vbf.collect([Path(p) for p in args.files], Path(args.base) if args.base else None)
+		vbf.pack(Path(args.archive), files, level=args.level, sort=not args.keep_order)
+	except (OSError, vbf.VBFError) as exc:
+		print(f"error: {exc}", file=sys.stderr)
+		return 1
+	return 0
+
+
+def _add_vbf_parser(sub) -> None:
+	vp = sub.add_parser("vbf", help="list, extract, unpack and pack VBF (SRYK) archives",
+		description="VBF archives: a header with MD5 path hashes, an entry table, a name table and "
+		"per-64 KiB block sizes, then zlib-compressed (or stored) blocks, then the header's MD5. "
+		"Ported from vbf-fs by Le Tuan (BSD-3-Clause).")
+	vs = vp.add_subparsers(dest="vbf_cmd", metavar="action", required=True)
+
+	def archive_arg(a):
+		a.add_argument("archive", help=".vbf file")
+		a.add_argument("--no-verify", action="store_true",
+			help="read the archive even when its header checksum does not match")
+
+	a = vs.add_parser("dump", help="header and per-file details")
+	archive_arg(a)
+	a.add_argument("-f", "--format", choices=("text", "tsv", "json"), default="text",
+		help="text, tsv (path, size, stored size, offset) or json")
+	a.set_defaults(fn=_vbf_dump)
+
+	a = vs.add_parser("tree", help="the archive's paths as a folder tree")
+	archive_arg(a)
+	a.set_defaults(fn=_vbf_tree)
+
+	a = vs.add_parser("extract", help="write one file out of the archive")
+	archive_arg(a)
+	a.add_argument("entry", help="path inside the archive (case-insensitive fallback)")
+	a.add_argument("-o", "--output", help="file to write (default: standard output)")
+	a.add_argument("-r", "--raw", action="store_true", help="the stored bytes, compressed blocks left compressed")
+	a.add_argument("-s", "--skip", type=int, metavar="BYTES", help="skip this many bytes first")
+	a.add_argument("-l", "--length", type=int, metavar="BYTES", help="write at most this many bytes")
+	a.set_defaults(fn=_vbf_extract)
+
+	a = vs.add_parser("unpack", help="write every file into a folder")
+	a.add_argument("archive", help=".vbf file")
+	a.add_argument("-o", "--output", help="folder (default: the archive's name without .vbf)")
+	a.add_argument("--match", action="append", metavar="GLOB", help="only paths matching this glob (repeatable)")
+	a.set_defaults(fn=_vbf_unpack)
+
+	a = vs.add_parser("pack", help="pack files and folders into a new archive")
+	a.add_argument("archive", help=".vbf file to write")
+	a.add_argument("files", nargs="+", help="files or folders (folders are packed recursively)")
+	a.add_argument("--base", metavar="DIR",
+		help="store paths relative to this folder (default: the paths as given, like vbf-fs)")
+	a.add_argument("--level", type=int, default=9, choices=range(0, 10), metavar="0-9", help="zlib level (default 9)")
+	a.add_argument("--keep-order", action="store_true",
+		help="write files in the order given instead of sorted by path hash")
+	a.set_defaults(fn=_vbf_pack)
 
 
 def _sky(args) -> int:
@@ -1461,11 +1604,13 @@ def build_parser() -> argparse.ArgumentParser:
 	dk.add_argument("--json", action="store_true", help="print the report as JSON")
 	dk.set_defaults(fn=_disc)
 
-	x = sub.add_parser("extract", help="unpack a Quake/GoldSrc .pak, Source .vpk, .pk3 or Panda3D .mf archive")
-	x.add_argument("archives", nargs="+", help=".pak, .vpk, .pk3 or .mf (e.g. Toontown's phase_3.mf) files")
+	x = sub.add_parser("extract", help="unpack a Quake/GoldSrc .pak, Source .vpk, .pk3, Panda3D .mf, FF7 .lgp or .vbf archive")
+	x.add_argument("archives", nargs="+", help=".pak, .vpk, .pk3, .mf (e.g. Toontown's phase_3.mf), .lgp or .vbf files")
 	x.add_argument("-o", "--output", required=True, help="folder to extract into")
 	x.add_argument("--match", action="append", help="only members matching this glob, e.g. 'models/*' (repeatable)")
 	x.set_defaults(fn=_extract)
+
+	_add_vbf_parser(sub)
 
 	lp = sub.add_parser("lumps",
 		help="list, extract and sort the lumps of a map or of the port's baked map files (.gcd, _lf.gcd, .gcmeta)")

@@ -26,7 +26,8 @@ build or CI job.
 | [`fit`](#gxbake-fit) | trim a .gct's top mips until it fits the world texture budget |
 | [`sfx`](#gxbake-sfx) | shrink WAVs under the port's per-file sound cap (20 KiB gameplay, 48 KiB menu) |
 | [`disc`](#gxbake-disc) | disc usage: sector cost, duplicate files and textures, files no map names |
-| [`extract`](#gxbake-extract) | unpack a Quake/GoldSrc .pak, Source .vpk, .pk3 or Panda3D .mf archive |
+| [`extract`](#gxbake-extract) | unpack a Quake/GoldSrc .pak, Source .vpk, .pk3, Panda3D .mf, FF7 .lgp or .vbf archive |
+| [`vbf`](#gxbake-vbf) | list, extract, unpack and pack VBF (SRYK) archives |
 | [`lumps`](#gxbake-lumps) | list, extract and sort the lumps of a map or of the port's baked map files (.gcd, _lf.gcd, .gcmeta) |
 | [`slim`](#gxbake-slim) | show where a studio model's bytes go and thin its animation |
 | [`lightmaps`](#gxbake-lightmaps) | pick each face's lightmap size by error and pack the atlas |
@@ -301,7 +302,7 @@ gxbake disc path [--include GLOB] [--limit LIMIT] [--json]
 
 ## `gxbake extract`
 
-Unpack a Quake/GoldSrc .pak, Source .vpk, .pk3 or Panda3D .mf archive.
+Unpack a Quake/GoldSrc .pak, Source .vpk, .pk3, Panda3D .mf, FF7 .lgp or .vbf archive.
 
 ```
 gxbake extract archives [archives ...] --output OUTPUT [--match MATCH]
@@ -309,9 +310,93 @@ gxbake extract archives [archives ...] --output OUTPUT [--match MATCH]
 
 | Argument | Default | Description |
 | --- | --- | --- |
-| `archives` … |  | .pak, .vpk, .pk3 or .mf (e.g. Toontown's phase_3.mf) files |
+| `archives` … |  | .pak, .vpk, .pk3, .mf (e.g. Toontown's phase_3.mf), .lgp or .vbf files |
 | `-o OUTPUT`, `--output OUTPUT` |  | **Required.** folder to extract into |
 | `--match MATCH` |  | only members matching this glob, e.g. `models/*` (repeatable) |
+
+## `gxbake vbf`
+
+VBF archives: a header with MD5 path hashes, an entry table, a name table and per-64 KiB block sizes, then zlib-compressed (or stored) blocks, then the header's MD5. Ported from vbf-fs by Le Tuan (BSD-3-Clause).
+
+```
+gxbake vbf action ...
+```
+
+### `gxbake vbf dump`
+
+Header and per-file details.
+
+```
+gxbake vbf dump archive [--no-verify] [--format {text,tsv,json}]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `archive` |  | .vbf file |
+| `--no-verify` |  | read the archive even when its header checksum does not match |
+| `-f {text,tsv,json}`, `--format {text,tsv,json}` | `text` | text, tsv (path, size, stored size, offset) or json |
+
+### `gxbake vbf tree`
+
+The archive's paths as a folder tree.
+
+```
+gxbake vbf tree archive [--no-verify]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `archive` |  | .vbf file |
+| `--no-verify` |  | read the archive even when its header checksum does not match |
+
+### `gxbake vbf extract`
+
+Write one file out of the archive.
+
+```
+gxbake vbf extract archive [--no-verify] entry [--output OUTPUT] [--raw] [--skip BYTES] [--length
+    BYTES]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `archive` |  | .vbf file |
+| `--no-verify` |  | read the archive even when its header checksum does not match |
+| `entry` |  | path inside the archive (case-insensitive fallback) |
+| `-o OUTPUT`, `--output OUTPUT` |  | file to write (default: standard output) |
+| `-r`, `--raw` |  | the stored bytes, compressed blocks left compressed |
+| `-s BYTES`, `--skip BYTES` |  | skip this many bytes first |
+| `-l BYTES`, `--length BYTES` |  | write at most this many bytes |
+
+### `gxbake vbf unpack`
+
+Write every file into a folder.
+
+```
+gxbake vbf unpack archive [--output OUTPUT] [--match GLOB]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `archive` |  | .vbf file |
+| `-o OUTPUT`, `--output OUTPUT` |  | folder (default: the archive's name without .vbf) |
+| `--match GLOB` |  | only paths matching this glob (repeatable) |
+
+### `gxbake vbf pack`
+
+Pack files and folders into a new archive.
+
+```
+gxbake vbf pack archive files [files ...] [--base DIR] [--level 0-9] [--keep-order]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `archive` |  | .vbf file to write |
+| `files` … |  | files or folders (folders are packed recursively) |
+| `--base DIR` |  | store paths relative to this folder (default: the paths as given, like vbf-fs) |
+| `--level 0-9` | `9` | zlib level (default 9) |
+| `--keep-order` |  | write files in the order given instead of sorted by path hash |
 
 ## `gxbake lumps`
 
