@@ -50,6 +50,34 @@ The SDK's THP player is Nintendo's, so the port needs its own. `port/gc_thp.c` /
 
 See [port/README.md](../port/README.md#thp-movies-thp) for where it hooks into `avi_gc.c`. None of it has run on hardware yet. The SDK decoder reached 640×480 at 30 fps with paired-single and locked-cache tricks; plain C will be slower, so start at 448×336 or smaller and raise it once the decode time per frame is measured on the console.
 
+## GCVID and GCPCM layout
+
+Both are big-endian. GxBake writes GCVID v3 (`GCV3`) and GCPCM with the `GCPB` header.
+`--legacy-gcvid` (**Legacy little-endian GCVID** in the app, `legacy = true` in an
+`[[intro]]` rule) writes the older little-endian `GCV2`/`GCPA` instead. Use it only for
+port builds whose intro player predates the big-endian versions. See
+[byte-order.md](byte-order.md).
+
+GCVID v3:
+
+```
+"GCV3"  u32 width, height, fps_num, fps_den, frames, flags
+        flags: low 16 bits = delta tile size (8, or 0 = keyframes only),
+               bit 30 = BGRA32 frames instead of RGB565, bit 29 = RGB565 in GX tile order
+u32 offset[frames]          packet offset from the end of this table
+packet: u8 0 (keyframe) + the frame
+        u8 1 (delta)    + u16 count + count × { u16 tile index; the tile's 8×8 texels }
+```
+
+With bit 29 set (every RGB565 v3 stream whose sides are multiples of 4), a keyframe is the
+`GX_TF_RGB565` texture itself: 4×4 blocks, left to right, then top to bottom. A delta tile
+holds its four 4×4 blocks in the order top-left, top-right, bottom-left, bottom-right. In
+the texture, the first two blocks are adjacent and the other two sit one block row lower,
+so a tile is two 64-byte copies. The player does no per-texel swap or swizzle.
+
+GCPCM: `"GCPB"`, u32 rate (48000), u16 channels (2), u16 bytes per sample (2), u32 data
+bytes, then s16 big-endian stereo samples. This is what ASND's `VOICE_STEREO_16BIT_BE` takes.
+
 ## GCVID or THP?
 
 `gxbake convert` still makes `.gcvid` + `.gcpcm` by default, because that is what the port plays today. GCVID stores RGB565 tiles with an 8×8 delta, so it costs almost no CPU to play, but every changed tile is stored raw: a fully changing 320×240 frame is 150 KiB. On FFmpeg's `testsrc2` pattern at the same 320×240 and 15 fps, GCVID is 2.2 MB for 4 seconds and THP (q80) 0.54 MB, 4× smaller; footage with more motion and detail widens the gap, a static picture narrows it. THP also carries its own sound, at the price of a JPEG decode per frame. Set **Convert videos to** (`--video-format`) to `thp` once the port has a THP player, or `both` while it is being written.
