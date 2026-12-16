@@ -81,6 +81,7 @@ Manifest (TOML or JSON), paths relative to the manifest:
 	inputs = ["gc_studio/*.mdl"]
 	pos_tol = 0.125         # model units (the port's GCsd: 0.5); uv_tol (texels), nrm_tol (degrees)
 	normals = false
+	ao = 0.8                # ambient occlusion baked into the vertex colour (draw with GX_MODULATE)
 
 Lightmap atlases are per map (the port loads one map's at a time), so every
 BSP of a [[gi]] rule is placed against its own budget, default 800 KiB.
@@ -767,7 +768,11 @@ def dl_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | 
 				with_normals=bool(g.get("normals", False)), skins_from=squeeze._dl_texture_source(f, data))
 		except (ValueError, struct.error, IndexError):
 			continue
-		packed = gxdl.pack(model, opts)
+		ao = float(g.get("ao", 0) or 0)
+		if ao > 0:
+			model = gxdl.with_ao(model, strength=ao, rays=int(g.get("ao_rays", 48)),
+				reach=float(g.get("ao_reach", 0.2)))
+		packed = gxdl.pack(model, opts, modulate=ao > 0)
 		err = gxdl.max_errors(model, packed)
 		name = f.stem
 
@@ -1042,4 +1047,5 @@ container = "tpl"    # tpl | bti | gct
 # [[dl]]               # static studio models as .gxdl display lists (smallest vertex format per attribute)
 # inputs = ["gc_studio/*.mdl"]
 # pos_tol = 0.125      # model units; the port's GCsd allows 0.5
+# ao = 0.8             # bake ambient occlusion into the vertex colour (GX_MODULATE)
 '''

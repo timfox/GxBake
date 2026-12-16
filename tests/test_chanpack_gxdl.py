@@ -250,7 +250,7 @@ def test_c_walks_every_display_list(dl_harness, tmp_path, variant):
 	(tmp_path / "m.gxdl").write_bytes(p.blob)
 	res = subprocess.run([dl_harness[0], "walk", tmp_path / "m.gxdl"], check=True, capture_output=True, text=True)
 	lines = res.stdout.split("\n")
-	assert lines[0].split() == ["0", str(len(p.attrs)), "1", str(p.vertex_bytes)]
+	assert lines[0].split() == ["0", str(len(p.attrs)), "1", str(p.vertex_bytes), "0"]
 	assert lines[1].split() == ["0", "288", "288"]
 
 
@@ -310,3 +310,78 @@ inputs = ["gc_studio/*.mdl"]
 	import os
 	os.utime(mats / "rock_ao.png", ns=(1, 1))
 	assert not build.build(tmp_path / "gxbake.toml").groups["shared"].skipped
+
+
+def test_big_mesh_goes_to_index8_windows():
+	m = grid(n=40, uv_repeat=1.0)	# 1,681 positions: too many for one 8-bit array
+	whole = gxdl.pack(m, gxdl.DLOptions(windows=False))
+	win = gxdl.pack(m)
+	assert next(a for a in whole.attrs if a.attr == gxdl.GX_VA_POS).mode == gxdl.GX_INDEX16
+	assert win.windows and win.total < whole.total
+	assert all(len(rows) <= 255 for w in win.windows for rows in w.values())
+	assert win.blob[4:6] == b"\0\x02"	# version 2
+	err = gxdl.max_errors(m, win)	# every triangle and winding still there
+	assert err["triangles"] == 40 * 40 * 2 and err["pos"] <= 0.125
+	assert "windows" in win.describe()
+
+
+def test_c_walks_and_draws_windows(dl_harness, tmp_path):
+	m = grid(n=40, uv_repeat=1.0)
+	p = gxdl.pack(m)
+	(tmp_path / "w.gxdl").write_bytes(p.blob)
+	res = subprocess.run([dl_harness[0], "walk", tmp_path / "w.gxdl"], check=True, capture_output=True, text=True)
+	rows = [line.split() for line in res.stdout.splitlines()[1:]]
+	assert len(rows) == len(p.batches)
+	assert all(r[1] == r[2] for r in rows) and sum(int(r[2]) for r in rows) == 3200
+	out = subprocess.run([dl_harness[1], "setup", tmp_path / "w.gxdl"], check=True, capture_output=True, text=True).stdout
+	assert out.count("SetArray 9 ") == len(p.batches)	# positions re-pointed per window
+	assert out.count("CallDispList") == len(p.batches)
+
+
+def box_in_corner():
+	"""A floor with two walls: vertices in the corner are occluded, the far floor is open."""
+	quads = [
+		[(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)],	# floor, facing +z
+		[(0, 0, 0), (0, 10, 0), (0, 10, 10), (0, 0, 10)],	# wall x=0, facing +x
+		[(0, 0, 0), (0, 0, 10), (10, 0, 10), (10, 0, 0)],	# wall y=0, facing +y
+	]
+	pos, tris = [], []
+	for q in quads:
+		# subdivide each quad 4×4 so the floor has vertices away from the walls
+		a, b, c, d = (np.array(v, float) for v in q)
+		base = len(pos)
+		for j in range(5):
+			for i in range(5):
+				u, v = i / 4, j / 4
+				pos.append(a + (b - a) * u + (d - a) * v)
+		for j in range(4):
+			for i in range(4):
+				k = base + j * 5 + i
+				tris += [(k, k + 6, k + 1), (k, k + 5, k + 6)]	# clockwise, as GX draws
+	tris = np.array(tris)
+	corner = tris.reshape(-1)
+	P = np.array(pos)[corner]
+	return gxdl.DLModel(P, [(0, np.arange(len(corner)).reshape(-1, 3))], uvs=P[:, :2] / 10, tex_size=(16, 16))
+
+
+def test_vertex_ao_darkens_corners_and_packs_into_index8():
+	m = box_in_corner()
+	ao = gxdl.vertex_ao(m, rays=64)
+	P = m.positions
+	near = (np.abs(P[:, 0]) < 1e-6) & (np.abs(P[:, 1]) < 1e-6) & (np.abs(P[:, 2]) < 1e-6)
+	far = (np.abs(P[:, 0] - 10) < 1e-6) & (np.abs(P[:, 1] - 10) < 1e-6) & (np.abs(P[:, 2]) < 1e-6)
+	assert ao[near].max() < ao[far].min()
+	lit = gxdl.with_ao(m)
+	p = gxdl.pack(lit, modulate=True)
+	clr = next(a for a in p.attrs if a.attr == gxdl.GX_VA_CLR0)
+	assert clr.mode == gxdl.GX_INDEX8 and clr.per_vertex() == 1
+	assert struct.unpack_from(">H", p.blob, 10)[0] == gxdl.FLAG_MODULATE
+	assert gxdl.max_errors(lit, p)["clr"] <= 4
+
+
+def test_dl_cli_ao(tmp_path, capsys):
+	src = tmp_path / "guy.mdl"
+	src.write_bytes(animated_model())
+	assert cli.main(["dl", str(src), "--ao", "0.8", "--ao-rays", "16", "-o", str(tmp_path / "o")]) == 0
+	assert "GX_MODULATE" in capsys.readouterr().out
+	assert struct.unpack_from(">H", (tmp_path / "o/guy.gxdl").read_bytes(), 10)[0] == 1

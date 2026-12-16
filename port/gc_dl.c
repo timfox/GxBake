@@ -37,9 +37,11 @@ int gc_dl_parse( const uint8_t *blob, size_t size, gc_dl_t *out )
 	unsigned i;
 	size_t pos;
 
-	if( !blob || size < HEADER_BYTES || memcmp( blob, "GXDL", 4 ) || rd16( blob + 4 ) != 1 )
+	if( !blob || size < HEADER_BYTES || memcmp( blob, "GXDL", 4 ) || rd16( blob + 4 ) < 1 || rd16( blob + 4 ) > 2 )
 		return 0;
 	memset( out, 0, sizeof( *out ));
+	out->version = rd16( blob + 4 );
+	out->flags = rd16( blob + 10 );
 	out->blob = blob;
 	out->size = size;
 	out->vtxfmt = blob[6];
@@ -61,7 +63,9 @@ int gc_dl_parse( const uint8_t *blob, size_t size, gc_dl_t *out )
 		a->flags = rd16( p + 6 ); a->array_ofs = rd32( p + 8 ); a->entries = rd32( p + 12 );
 		if( a->mode > GC_DL_INDEX16 || !value_bytes( a ) || value_bytes( a ) != a->stride )
 			return 0;
-		if( a->mode != GC_DL_DIRECT && !( a->flags & GC_DL_FLAG_OCT ))
+		if(( a->flags & GC_DL_FLAG_WINDOW ) && ( out->version < 2 || a->mode != GC_DL_INDEX8 ))
+			return 0;
+		if( a->mode != GC_DL_DIRECT && !( a->flags & ( GC_DL_FLAG_OCT | GC_DL_FLAG_WINDOW )))
 		{
 			if( !a->entries || a->array_ofs % 32 || a->array_ofs > size
 				|| (size_t)a->entries * a->stride > size - a->array_ofs )
@@ -79,7 +83,46 @@ int gc_dl_parse( const uint8_t *blob, size_t size, gc_dl_t *out )
 		if( b->dl_ofs % 32 || b->dl_bytes % 32 || b->dl_ofs > size || b->dl_bytes > size - b->dl_ofs )
 			return 0;
 	}
+	if( out->version == 2 )
+	{
+		size_t n = (size_t)out->nbatch * out->nattr;
+
+		if( pos + n * 8 > size )
+			return 0;
+		out->windows = blob + pos;
+		for( i = 0; i < out->nbatch; i++ )
+		{
+			unsigned j;
+
+			for( j = 0; j < out->nattr; j++ )
+			{
+				const uint8_t *w = out->windows + 8 * ( i * out->nattr + j );
+				uint32_t ofs = rd32( w ), cnt = rd32( w + 4 );
+
+				if( !( out->attr[j].flags & GC_DL_FLAG_WINDOW ))
+					continue;
+				if( !cnt || cnt > 256 || ofs % 32 || ofs > size || (size_t)cnt * out->attr[j].stride > size - ofs )
+					return 0;
+			}
+		}
+	}
 	return 1;
+}
+
+void gc_dl_array( const gc_dl_t *dl, unsigned i, unsigned j, uint32_t *ofs, uint32_t *entries )
+{
+	const gc_dl_attr_t *a = &dl->attr[j];
+
+	if(( a->flags & GC_DL_FLAG_WINDOW ) && dl->windows && i < dl->nbatch )
+	{
+		const uint8_t *w = dl->windows + 8 * ( i * dl->nattr + j );
+
+		*ofs = rd32( w );
+		*entries = rd32( w + 4 );
+		return;
+	}
+	*ofs = a->array_ofs;
+	*entries = a->flags & GC_DL_FLAG_OCT ? 256u : a->entries;
 }
 
 unsigned gc_dl_vertex_bytes( const gc_dl_t *dl )
@@ -100,9 +143,16 @@ long gc_dl_walk( const gc_dl_t *dl, unsigned bi )
 	const uint8_t *p, *end;
 	long tris = 0;
 	unsigned i;
+	uint32_t limit[GC_DL_MAX_ATTRS];
 
 	if( bi >= dl->nbatch )
 		return -1;
+	for( i = 0; i < dl->nattr; i++ )
+	{
+		uint32_t ofs;
+
+		gc_dl_array( dl, bi, i, &ofs, &limit[i] );
+	}
 	p = dl->blob + dl->batch[bi].dl_ofs;
 	end = p + dl->batch[bi].dl_bytes;
 	while( p < end )
@@ -153,7 +203,7 @@ long gc_dl_walk( const gc_dl_t *dl, unsigned bi )
 					return -1;
 				idx = a->mode == GC_DL_INDEX8 ? p[0] : rd16( p );
 				p += a->mode == GC_DL_INDEX8 ? 1 : 2;
-				if( idx >= ( a->flags & GC_DL_FLAG_OCT ? 256u : a->entries ))
+				if( idx >= limit[i] )
 					return -1;
 			}
 		}
@@ -197,7 +247,7 @@ void gc_dl_setup( const gc_dl_t *dl, const void *oct_table )
 		}
 		GX_SetVtxDesc( a->attr, a->mode );
 		GX_SetVtxAttrFmt( dl->vtxfmt, a->attr, a->cnt, a->comp, a->frac );
-		if( a->mode != GC_DL_DIRECT )
+		if( a->mode != GC_DL_DIRECT && !( a->flags & GC_DL_FLAG_WINDOW ))	/* windows: set per batch */
 		{
 			if( a->flags & GC_DL_FLAG_OCT )
 				GX_SetArray( a->attr, (void *)oct_table, 3 );
@@ -210,7 +260,20 @@ void gc_dl_setup( const gc_dl_t *dl, const void *oct_table )
 
 void gc_dl_draw( const gc_dl_t *dl, unsigned i )
 {
-	if( i < dl->nbatch && dl->batch[i].dl_bytes )
-		GX_CallDispList( (void *)( dl->blob + dl->batch[i].dl_ofs ), dl->batch[i].dl_bytes );
+	unsigned j;
+
+	if( i >= dl->nbatch || !dl->batch[i].dl_bytes )
+		return;
+	for( j = 0; j < dl->nattr; j++ )	/* windows: this batch's own small arrays */
+	{
+		if( dl->attr[j].flags & GC_DL_FLAG_WINDOW )
+		{
+			uint32_t ofs, n;
+
+			gc_dl_array( dl, i, j, &ofs, &n );
+			GX_SetArray( dl->attr[j].attr, (void *)( dl->blob + ofs ), dl->attr[j].stride );
+		}
+	}
+	GX_CallDispList( (void *)( dl->blob + dl->batch[i].dl_ofs ), dl->batch[i].dl_bytes );
 }
 #endif

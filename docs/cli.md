@@ -566,7 +566,8 @@ Studio models to GX display lists with the smallest vertex format per attribute 
 
 ```
 gxbake dl paths [paths ...] [--output OUTPUT] [--pos-tol UNITS] [--uv-tol TEXELS] [--nrm-tol DEG]
-    [--normals] [--colour] [--no-recentre] [--no-uv-shift] [--direct] [--json]
+    [--normals] [--colour] [--ao STRENGTH] [--ao-rays AO_RAYS] [--ao-reach AO_REACH] [--no-recentre]
+    [--no-uv-shift] [--direct] [--json]
 ```
 
 | Argument | Default | Description |
@@ -578,6 +579,9 @@ gxbake dl paths [paths ...] [--output OUTPUT] [--pos-tol UNITS] [--uv-tol TEXELS
 | `--nrm-tol DEG` | `2.0` | worst normal error (default 2; 9 lets the engine's 256-entry octahedral table in) |
 | `--normals` |  | send normals (lit models; GCsd draws unlit) |
 | `--colour` |  | keep a vertex colour (CLR0) |
+| `--ao STRENGTH` |  | bake ambient occlusion into the vertex colour (draw with GX_MODULATE); STRENGTH 0..1, default 1 |
+| `--ao-rays AO_RAYS` | `48` | rays per vertex for --ao (default 48) |
+| `--ao-reach AO_REACH` | `0.2` | AO ray length as a fraction of the model's size (default 0.2; whole scenes want ~0.03) |
 | `--no-recentre` |  | keep positions about the model origin |
 | `--no-uv-shift` |  | do not shift texcoords by whole repeats per command (for GX_CLAMP skins) |
 | `--direct` |  | no index arrays: every attribute direct |

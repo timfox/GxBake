@@ -30,6 +30,16 @@ bytes. This module picks the layout per model instead:
   command's texcoords by whole texture repeats changes nothing on screen, so
   each strip is shifted to start near 0 and often fits u8 (the port's prop
   baker does the same).
+* **8-bit index windows**: a mesh with more than 255 positions (or
+  texcoords) is cut into runs of commands that each touch at most 255 of
+  them, picked greedily for the fewest new entries; each run gets its own
+  small array and 8-bit indices (the loader re-points GX_SetArray between
+  runs). Shared vertices repeat across windows, so it is kept only when the
+  total is smaller.
+* **AO in the vertex colour** (`with_ao`): occlusion ray-cast at every
+  vertex becomes a grey CLR0 that TEV multiplies in (GX_MODULATE). Quantised
+  to 32 levels it is an 8-bit index into a tiny array: one byte a vertex,
+  still less than the colour GCsd sends today and never reads.
 * **Strips, fans and one list**: the stripifier (models._tri_commands) emits
   strips and fans; every lone triangle goes into a single GX_TRIANGLES
   command instead of a 3-vertex strip each, saving the 3-byte header.
@@ -39,7 +49,8 @@ so every packing is checked against the source.
 
 GXDL file (big-endian, everything 32-byte aligned):
 
-	"GXDL" u16 version (1) u8 vtxfmt u8 nattr  u16 nbatch u16 0
+	"GXDL" u16 version (1, or 2 with windows) u8 vtxfmt u8 nattr  u16 nbatch
+	       u16 flags (1: CLR0 is AO or light, draw with GX_MODULATE)
 	f32 offset[3]     (add to the model matrix's translation)  u32 0  u32 0
 	nattr × 16 B: u8 attr (9 POS, 10 NRM, 11 CLR0, 13 TEX0)
 	              u8 mode (0 const, 1 direct, 2 index8, 3 index16; const = not in the
@@ -49,6 +60,8 @@ GXDL file (big-endian, everything 32-byte aligned):
 	              u16 flags (0x8000: index into the engine's 256-entry octahedral normal table)
 	              u32 array offset (0 = direct)  u32 array entries
 	nbatch × 16 B: u16 material  u16 0  u32 dl offset  u32 dl bytes  u32 triangles
+	version 2: nbatch × nattr × { u32 array offset, u32 entries } for attributes
+	           flagged 0x4000 (windowed: index8 into this batch's own array)
 	arrays, then the display lists (each padded with GX_NOP to 32 bytes)
 """
 
@@ -75,6 +88,7 @@ CLR_TYPES = {GX_RGB565: ("rgb565", 2), GX_RGB8: ("rgb8", 3), GX_RGBA4: ("rgba4",
 ATTR_NAMES = {GX_VA_POS: "pos", GX_VA_NRM: "nrm", GX_VA_CLR0: "clr", GX_VA_TEX0: "tex"}
 MAX_CMD = 0xFFFF
 HEADER = struct.Struct(">4sHBBHH3fII")	# 32 bytes
+FLAG_MODULATE = 1	# CLR0 holds AO or light: draw texture × colour (GX_MODULATE), not GX_REPLACE
 ATTR = struct.Struct(">BBBBBBHII")
 BATCH = struct.Struct(">HHIII")
 
@@ -115,6 +129,7 @@ class DLOptions:
 	allow_index: bool = True
 	allow_f32: bool = True
 	oct_normals: bool = True	# the port's 256-entry octahedral normal table, sent as an index
+	windows: bool = True	# cut big meshes into windows of ≤255 entries so 16-bit indices become 8-bit
 
 
 # -- one attribute's choice ---------------------------------------------------------------------------
@@ -324,14 +339,22 @@ class Packed:
 	commands: list[list[Command]]
 	blob: bytes = b""
 	notes: list[str] = field(default_factory=list)
+	source: list[int] = field(default_factory=list)	# DLModel batch of each output batch
+	windows: list[dict[int, "np.ndarray"]] = field(default_factory=list)	# per output batch: attr slot → its rows
+	modulate: bool = False
 
 	@property
 	def dl_bytes(self) -> int:
 		return sum(len(d) for _m, d, _t in self.batches)
 
 	@property
+	def windowed(self) -> set[int]:
+		return {i for w in self.windows for i in w}
+
+	@property
 	def array_bytes(self) -> int:
-		return sum(a.array_bytes() for a in self.attrs)
+		shared = sum(a.array_bytes() for i, a in enumerate(self.attrs) if i not in self.windowed)
+		return shared + sum(_a32(len(rows) * self.attrs[i].size) for w in self.windows for i, rows in w.items())
 
 	@property
 	def total(self) -> int:
@@ -342,14 +365,20 @@ class Packed:
 		return sum(a.per_vertex() for a in self.attrs)
 
 	def describe(self) -> str:
-		return ", ".join(a.describe() for a in self.attrs)
+		parts = []
+		for i, a in enumerate(self.attrs):
+			d = a.describe()
+			if i in self.windowed:
+				d = d.replace("index16", "index8").split("[")[0] + f" in {len(self.windows)} windows"
+			parts.append(d)
+		return ", ".join(parts)
 
 
 def _num_size(comp: int, count: int) -> int:
 	return NUM_TYPES[comp][1] * count
 
 
-def pack(model: DLModel, opts: DLOptions | None = None, vtxfmt: int = 0) -> Packed:
+def pack(model: DLModel, opts: DLOptions | None = None, vtxfmt: int = 0, modulate: bool = False) -> Packed:
 	opts = opts or DLOptions()
 	P = np.asarray(model.positions, np.float64)
 	C = len(P)
@@ -446,24 +475,135 @@ def pack(model: DLModel, opts: DLOptions | None = None, vtxfmt: int = 0) -> Pack
 			ft.note = "shifted per command by whole repeats (GX_REPEAT)"
 		attrs.append(ft)
 
-	# encode the display lists
 	order = {GX_VA_POS: 0, GX_VA_NRM: 1, GX_VA_CLR0: 2, GX_VA_TEX0: 3}
 	attrs.sort(key=lambda a: order[a.attr])
+	plain = _encode(model, attrs, cmd_sets, em, vtxfmt)
+	best = plain
+	if opts.windows and any(a.mode == GX_INDEX16 for a in attrs):
+		tries = [w for w in (_windowed(model, attrs, cmd_sets, em, vtxfmt, g) for g in (False, True)) if w is not None]
+		win = min(tries, key=lambda w: w.total) if tries else None
+		if win is not None and win.total < plain.total:
+			best = win
+			notes.append(f"{len(win.windows)} index8 windows instead of 16-bit indices")
+	best.offset = tuple(float(x) for x in offset)
+	best.modulate = model.colours is not None and modulate
+	best.notes = notes
+	best.blob = _write(best, vtxfmt)
+	return best
+
+
+def _emit(cmds: list[Command], attrs: list[AttrFormat], ks: list[int], vtxfmt: int, local=None) -> bytes:
+	"""One display list. ks: per emitted vertex, its row in the attributes' per-vertex data.
+	local: attr slot → {global index: window index} for windowed attributes (sent as index8)."""
+	dl = bytearray()
+	it = iter(ks)
+	for cmd in cmds:
+		dl += struct.pack(">BH", cmd.prim | (vtxfmt & 7), len(cmd.corners))
+		for _c in cmd.corners:
+			k = next(it)
+			for i, a in enumerate(attrs):
+				if a.mode == GX_CONST:
+					continue
+				if local is not None and i in local:
+					dl += struct.pack(">B", local[i][int(a.index[k])])
+				else:
+					dl += _vertex_bytes(a, k)
+	dl += bytes(-len(dl) % 32)	# GX_NOP padding
+	return bytes(dl)
+
+
+def _encode(model, attrs, cmd_sets, em, vtxfmt) -> Packed:
 	batches = []
 	k = 0
 	for (mat, tris), cmds in zip(model.batches, cmd_sets):
-		dl = bytearray()
+		n = sum(len(c.corners) for c in cmds)
+		batches.append((mat, _emit(cmds, attrs, list(range(k, k + n)), vtxfmt), len(np.asarray(tris).reshape(-1, 3))))
+		k += n
+	return Packed(attrs, (0.0, 0.0, 0.0), batches, cmd_sets, source=list(range(len(cmd_sets))))
+
+
+WINDOW = 255	# entries an 8-bit index can reach (0xFF left out)
+
+
+def _windowed(model, attrs, cmd_sets, em, vtxfmt, greedy: bool = True) -> "Packed | None":
+	"""Cut each batch into runs of commands whose 16-bit-indexed attributes each touch at most
+	255 distinct entries; every run gets its own small arrays and 8-bit indices. Shared vertices
+	are repeated in each window that uses them, so this only wins on meshes that are local."""
+	slots = [i for i, a in enumerate(attrs) if a.mode == GX_INDEX16]
+	batches, commands, source, windows = [], [], [], []
+	k = 0
+	for b, ((mat, _tris), cmds) in enumerate(zip(model.batches, cmd_sets)):
+		# per command: its emitted rows; long commands are cut so any command fits one window
+		pieces: list[tuple[Command, list[int]]] = []
 		for cmd in cmds:
-			dl += struct.pack(">BH", cmd.prim | (vtxfmt & 7), len(cmd.corners))
-			for _c in cmd.corners:
-				for a in attrs:
-					if a.mode != GX_CONST:
-						dl += _vertex_bytes(a, k)
-				k += 1
-		dl += bytes(-len(dl) % 32)	# GX_NOP padding
-		batches.append((mat, bytes(dl), len(np.asarray(tris).reshape(-1, 3))))
-	out = Packed(attrs, tuple(float(x) for x in offset), batches, cmd_sets, notes=notes)
-	out.blob = _write(out, vtxfmt)
+			ks = list(range(k, k + len(cmd.corners)))
+			k += len(cmd.corners)
+			pieces += _cut(cmd, ks, 240)
+		cur: list[tuple[Command, list[int]]] = []
+		used = {i: set() for i in slots}
+
+		def flush():
+			if not cur:
+				return
+			local, rows = {}, {}
+			for i in slots:
+				g = sorted(used[i])
+				local[i] = {x: j for j, x in enumerate(g)}
+				rows[i] = attrs[i].array[np.asarray(g, np.int64)]
+			cs = [c for c, _ks in cur]
+			ks = [x for _c, x in cur for x in x]
+			ntri = len(triangles(cs))
+			batches.append((mat, _emit(cs, attrs, ks, vtxfmt, local), ntri))
+			commands.append(cs)
+			source.append(b)
+			windows.append(rows)
+
+		# greedy: keep adding whichever command brings the fewest new entries into the window
+		sets = [{i: {int(attrs[i].index[x]) for x in ks} for i in slots} for _c, ks in pieces]
+		left = list(range(len(pieces)))
+		while left:
+			best_j, best_new = None, None
+			for j in (left if greedy else left[:1]):
+				new = sum(len(sets[j][i] - used[i]) for i in slots)
+				fits = all(len(used[i]) + len(sets[j][i] - used[i]) <= WINDOW for i in slots)
+				if fits and (best_new is None or new < best_new):
+					best_j, best_new = j, new
+					if new == 0:
+						break
+			if best_j is None:	# nothing fits: close the window
+				if not cur:
+					return None
+				flush()
+				cur, used = [], {i: set() for i in slots}
+				continue
+			left.remove(best_j)
+			cur.append(pieces[best_j])
+			used = {i: used[i] | sets[best_j][i] for i in slots}
+		flush()
+	return Packed(attrs, (0.0, 0.0, 0.0), batches, commands, source=source, windows=windows)
+
+
+def _cut(cmd: Command, ks: list[int], most: int) -> list[tuple[Command, list[int]]]:
+	"""A command as pieces of at most `most` vertices, drawing the same triangles."""
+	v = cmd.corners
+	if len(v) <= most:
+		return [(cmd, ks)]
+	out = []
+	if cmd.prim == GX_TRIANGLES:
+		step = most - most % 3
+		for s0 in range(0, len(v), step):
+			out.append((Command(cmd.prim, v[s0:s0 + step]), ks[s0:s0 + step]))
+	elif cmd.prim == GX_TRIANGLEFAN:
+		s0 = 1
+		while s0 + 1 < len(v):
+			out.append((Command(cmd.prim, [v[0]] + v[s0:s0 + most - 1]), [ks[0]] + ks[s0:s0 + most - 1]))
+			s0 += most - 2
+	else:
+		step = most - most % 2	# an even cut keeps the winding
+		s0 = 0
+		while s0 + 2 < len(v):
+			out.append((Command(cmd.prim, v[s0:s0 + step]), ks[s0:s0 + step]))
+			s0 += step - 2
 	return out
 
 
@@ -502,28 +642,53 @@ def _vertex_bytes(a: AttrFormat, k: int) -> bytes:
 
 
 def _write(p: Packed, vtxfmt: int) -> bytes:
+	win = sorted(p.windowed)
+	ver = 2 if win else 1
 	head = HEADER.size + ATTR.size * len(p.attrs) + BATCH.size * len(p.batches)
+	if ver == 2:
+		head += 8 * len(p.attrs) * len(p.batches)	# per batch, per attribute: u32 array offset, u32 entries
 	pos = _a32(head)
 	arrays, arr_ofs = [], []
-	for a in p.attrs:
-		if a.mode == GX_DIRECT or a.oct:
-			arr_ofs.append(0)
-			continue
-		data = b"".join(_value_bytes(a, row) for row in a.array)
-		arr_ofs.append(pos)
+
+	def put(data: bytes) -> int:
+		nonlocal pos
+		at = pos
 		arrays.append(data + bytes(-len(data) % 32))
 		pos += _a32(len(data))
+		return at
+
+	for i, a in enumerate(p.attrs):
+		if a.mode == GX_DIRECT or a.oct or i in p.windowed:
+			arr_ofs.append(0)
+			continue
+		arr_ofs.append(put(b"".join(_value_bytes(a, row) for row in a.array)))
+	wtab = []
+	for w in p.windows:
+		row = []
+		for i, a in enumerate(p.attrs):
+			if i in w:
+				row.append((put(b"".join(_value_bytes(a, r) for r in w[i])), len(w[i])))
+			else:
+				row.append((0, 0))
+		wtab.append(row)
 	dl_ofs = []
 	for _m, dl, _t in p.batches:
 		dl_ofs.append(pos)
 		pos += len(dl)
-	out = bytearray(HEADER.pack(b"GXDL", 1, vtxfmt, len(p.attrs), len(p.batches), 0, *p.offset, 0, 0))
-	for a, ao in zip(p.attrs, arr_ofs):
-		n = 0 if a.mode == GX_DIRECT else 256 if a.oct else len(a.array)
+	flags = FLAG_MODULATE if p.modulate else 0
+	out = bytearray(HEADER.pack(b"GXDL", ver, vtxfmt, len(p.attrs), len(p.batches), flags, *p.offset, 0, 0))
+	for i, (a, ao) in enumerate(zip(p.attrs, arr_ofs)):
+		mode = GX_INDEX8 if i in p.windowed else a.mode
+		n = 0 if a.mode == GX_DIRECT else 256 if a.oct else 0 if i in p.windowed else len(a.array)
 		cnt = {GX_VA_POS: 1, GX_VA_NRM: 0, GX_VA_TEX0: 1}.get(a.attr, 1 if a.count == 4 else 0)	# GX_POS_XYZ, GX_NRM_XYZ, GX_TEX_ST, GX_CLR_RGB(A)
-		out += ATTR.pack(a.attr, a.mode, a.comp, a.frac, cnt, a.size, 0x8000 if a.oct else 0, ao, n)
+		flags = (0x8000 if a.oct else 0) | (0x4000 if i in p.windowed else 0)
+		out += ATTR.pack(a.attr, mode, a.comp, a.frac, cnt, a.size, flags, ao, n)
 	for (m, dl, t), do in zip(p.batches, dl_ofs):
 		out += BATCH.pack(m, 0, do, len(dl), t)
+	if ver == 2:
+		for row in wtab:
+			for ofs, n in row:
+				out += struct.pack(">II", ofs, n)
 	out += bytes(-len(out) % 32)
 	return bytes(out) + b"".join(arrays) + b"".join(dl for _m, dl, _t in p.batches)
 
@@ -534,7 +699,7 @@ def decode(blob: bytes) -> tuple[tuple[float, float, float], list[tuple[int, lis
 	"""Run every display list in a GXDL blob as GX would: (offset, [(material, triangles)]),
 	each triangle three dicts of dequantised attributes (positions still without the offset)."""
 	magic, ver, _fmt, nattr, nbatch, _z, ox, oy, oz, _z2, _z3 = HEADER.unpack_from(blob, 0)
-	if magic != b"GXDL" or ver != 1:
+	if magic != b"GXDL" or ver not in (1, 2):
 		raise ValueError("not a GXDL blob")
 	attrs = []
 	off = HEADER.size
@@ -545,6 +710,11 @@ def decode(blob: bytes) -> tuple[tuple[float, float, float], list[tuple[int, lis
 	for _ in range(nbatch):
 		batches.append(BATCH.unpack_from(blob, off))
 		off += BATCH.size
+	wins = []
+	if ver == 2:
+		for _ in range(nbatch):
+			wins.append([struct.unpack_from(">II", blob, off + 8 * j) for j in range(nattr)])
+			off += 8 * nattr
 	octt = oct_table()
 
 	def read_val(attr, comp, frac, cnt, size, at):
@@ -569,7 +739,7 @@ def decode(blob: bytes) -> tuple[tuple[float, float, float], list[tuple[int, lis
 		return np.array(vals, np.float64) / (1 if comp == GX_F32 else (1 << frac))
 
 	out = []
-	for mat, _z, dofs, dlen, _t in batches:
+	for bi, (mat, _z, dofs, dlen, _t) in enumerate(batches):
 		p = dofs
 		end = dofs + dlen
 		tris = []
@@ -584,8 +754,10 @@ def decode(blob: bytes) -> tuple[tuple[float, float, float], list[tuple[int, lis
 			verts = []
 			for _ in range(n):
 				v = {}
-				for attr, mode, comp, frac, cnt, size, flags, aofs, _num in attrs:
+				for j, (attr, mode, comp, frac, cnt, size, flags, aofs, _num) in enumerate(attrs):
 					name = ATTR_NAMES[attr]
+					if flags & 0x4000:	# windowed: this batch's own array
+						aofs = wins[bi][j][0]
 					if mode == GX_CONST:
 						v[name] = read_val(attr, comp, frac, cnt, size, aofs)
 					elif mode == GX_DIRECT:
@@ -639,10 +811,18 @@ def studio_dl_model(raw: bytes, with_colour: bool = False, with_normals: bool = 
 	meshes = studio_meshes(raw)
 	if not meshes:
 		raise ValueError("studio model has no meshes")
+	from .models import studio_pose
+
 	try:
 		posed = studio_posed_vertices(raw)
+		# studio normals are in their bone's space too
+		nb = meshes[0]["normbone"]
+		norms = meshes[0]["norms"].astype(np.float64)
+		rot = np.array(studio_pose(raw, 0, 0))[nb, :3, :3] if len(nb) else np.zeros((0, 3, 3))
+		norms = np.einsum("nij,nj->ni", rot, norms) if len(nb) == len(norms) else norms
 	except (ValueError, struct.error, IndexError):
 		posed = meshes[0]["verts"]
+		norms = meshes[0]["norms"]
 	traw = skins_from if skins_from is not None else raw
 	ntex, tex_off = struct.unpack_from("<ii", traw, 180)
 	sizes = []
@@ -659,7 +839,7 @@ def studio_dl_model(raw: bytes, with_colour: bool = False, with_normals: bool = 
 			for vi, ni, s, t in tri:
 				rows.append(len(pos))
 				pos.append(posed[vi])
-				nrm.append(m["norms"][ni] if ni < len(m["norms"]) else (0, 0, 1))
+				nrm.append(norms[ni] if ni < len(norms) else (0, 0, 1))
 				uv.append((s / tw, t / th))
 		batches.append((m["skin"], np.asarray(rows, np.int64).reshape(-1, 3)))
 	n = len(pos)
@@ -669,12 +849,78 @@ def studio_dl_model(raw: bytes, with_colour: bool = False, with_normals: bool = 
 		colours=np.full((n, 4), 255, np.int64) if with_colour else None, tex_size=big)
 
 
+def vertex_ao(model: DLModel, rays: int = 48, radius: float | None = None, strength: float = 1.0,
+		levels: int = 32, seed: int = 3, normals: "np.ndarray | None" = None, reach: float = 0.2) -> "np.ndarray":
+	"""Ambient occlusion at every corner (C, 0..1, 1 = open), by casting `rays` cosine-weighted rays
+	from each distinct vertex against the model itself. Quantised to `levels` steps so the colours
+	collapse into a small index8 array. radius defaults to `reach` (a fifth) of the model's box
+	diagonal; nearer hits darken more. Whole scenes (terrain inside hills or a sky dome) want a
+	smaller reach, about 0.03, or everything comes out enclosed."""
+	from . import raytrace
+
+	P = np.asarray(model.positions, np.float64)
+	tris_c = np.concatenate([np.asarray(t, np.int64).reshape(-1, 3) for _m, t in model.batches]) \
+		if model.batches else np.zeros((0, 3), np.int64)
+	if not len(P) or not len(tris_c):
+		return np.ones(len(P))
+	tri_xyz = P[tris_c]
+	# batches are wound as GX draws them, front faces clockwise, so the outward face normal is
+	# (c - a) × (b - a)
+	fn = np.cross(tri_xyz[:, 2] - tri_xyz[:, 0], tri_xyz[:, 1] - tri_xyz[:, 0])
+	# a corner's normal: its position's area-weighted face normal, or the given shading normal
+	# (turned round if it was authored for the other winding)
+	key = np.round(P * 4096).astype(np.int64)
+	_u, pid = np.unique(key, axis=0, return_inverse=True)
+	pid = pid.reshape(-1)
+	acc = np.zeros((pid.max() + 1, 3))
+	for j in range(3):
+		np.add.at(acc, pid[tris_c[:, j]], fn)
+	N = _unit(acc[pid])
+	given = normals if normals is not None else model.normals
+	if given is not None:
+		G = _unit(np.asarray(given, np.float64))
+		N = -G if float(np.einsum("ij,ij->i", G, N).sum()) < 0 else G
+	diag = float(np.linalg.norm(P.max(0) - P.min(0))) or 1.0
+	radius = radius or diag * reach
+	key = np.concatenate([np.round(P * 4096), np.round(N * 4096)], 1).astype(np.int64)
+	uk, inv = np.unique(key, axis=0, return_inverse=True)
+	inv = inv.reshape(-1)
+	first = np.zeros(len(uk), np.int64)
+	first[inv[::-1]] = np.arange(len(inv))[::-1]
+	pts, nrm = P[first], N[first]
+	mesh = raytrace.Mesh(tri_xyz)
+	local = raytrace.cosine_hemisphere(rays, seed)
+	occ = np.zeros(len(pts))
+	for a in range(0, len(pts), 2048):
+		b = min(len(pts), a + 2048)
+		dirs = raytrace.hemisphere_rays(nrm[a:b], local, seed + a).reshape(-1, 3)
+		o = np.repeat(pts[a:b] + nrm[a:b] * diag * 1e-4, rays, 0)
+		hits = mesh.trace(o, dirs, radius)
+		w = np.where(hits.hit, 1 - hits.t / radius, 0.0)
+		occ[a:b] = w.reshape(-1, rays).mean(1)
+	ao = np.clip(1 - strength * occ * 2, 0, 1)
+	ao = np.round(ao * (levels - 1)) / (levels - 1)
+	return ao[inv]
+
+
+def with_ao(model: DLModel, **kw) -> DLModel:
+	"""The model with its AO as a grey vertex colour (CLR0). Draw it with GX_MODULATE (texture ×
+	colour) instead of GX_REPLACE; GXDL flags such packs (GXDL_FLAG_MODULATE)."""
+	ao = vertex_ao(model, **kw)	# normals=… : the model's own, when it has them but does not send them
+	g = np.clip(np.round(ao * 255), 0, 255).astype(np.int64)
+	col = np.stack([g, g, g, np.full_like(g, 255)], 1)
+	return DLModel(model.positions, model.batches, model.normals, model.uvs, col, model.tex_size)
+
+
 def max_errors(model: DLModel, packed: Packed) -> dict[str, float]:
 	"""Worst error per attribute after a full encode → decode round trip, matched triangle by triangle."""
-	off, batches = decode(packed.blob)
+	off, decoded = decode(packed.blob)
 	err = {"pos": 0.0, "nrm": 0.0, "tex": 0.0, "clr": 0.0, "triangles": 0}
-	for (_m, tris_src), (_m2, tris_dec), cmds in zip(model.batches, batches, packed.commands):
-		order = triangles(cmds)
+	src_of = packed.source or list(range(len(decoded)))
+	for b, (_m, tris_src) in enumerate(model.batches):
+		parts = [j for j, s in enumerate(src_of) if s == b]
+		order = [t for j in parts for t in triangles(packed.commands[j])]
+		tris_dec = [t for j in parts for t in decoded[j][1]]
 		if len(order) != len(tris_src):
 			raise AssertionError(f"{len(order)} triangles decoded, {len(tris_src)} given")
 		src = {}
