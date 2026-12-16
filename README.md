@@ -31,7 +31,7 @@ GxBake wraps the GX pipeline from the Xash3D GameCube port (`scripts/build-gamec
 | Final Fantasy XI (PC): ROM `.DAT` models (NPCs, monsters, equipment, weapons), `.ffximdl` manifests, `.spw` / `.bgw` sounds, zone DATs (MZB/MMB) | studio models with skeleton and motions; sound effects as fitted `sound/ffxi/<name>.wav`, music as `media/<name>.gcpcm`; zones as OBJ + PNG (`gxbake ffxi --obj`) for a map editor | `ffxi.import_ffxi`, `ffxi.sound_to_wav`, `ffxi.zone_to_obj` |
 | Final Fantasy VII (PC): field models (`.hrc` + `.rsd` + `.p` + `.tex`, `.a` animations), `.ff7mdl` manifests, lone `.p` models, battle models (`<base>aa` skeletons with their parts, textures and `<base>da` animation packs); `.lgp` archives through `gxbake extract` | studio models, one per skeleton | `ff7.import_ff7` |
 | Video: any codec and container FFmpeg reads (MP4, MKV, MOV, AVI, WebM, MPEG, WMV, FLV, Bink, Smacker, RoQ, PlayStation STR…) | `media/<name>.thp`: THP, the GameCube SDK's movie format (4:2:0 JPEG frames + stereo DSP ADPCM), sized, frame-rate-limited and size-capped; see [docs/video.md](docs/video.md) | `thp.convert` (`gxbake video`, **Convert Video…**) |
-| Video, for the port's current player | `media/<name>.gcvid` (RGB565 delta) and `.gcpcm` (the default for `convert`; `--video-format thp\|both` switches) | `build_gcvid_companion`, `build_gcpcm_companion` |
+| Video, for the port's current player | `media/<name>.gcvid` (big-endian GCV3: RGB565 delta in GX tile order) and `.gcpcm` (the default for `convert`; `--video-format thp\|both` switches) | `build_gcvid_companion`, `build_gcpcm_companion` |
 | Startup intro bumpers (any videos, in play order) | `media/<name>.gcvid` + `.gcpcm` for each, and `media/StartupVids.txt` listing them the way `cl_video.c` reads it; see [docs/video.md](docs/video.md#startup-intro-bumpers) | `intro.build` (`gxbake intro`, `[[intro]]` in a `gxbake.toml`) |
 | Camera paths: glTF/GLB cameras (with parent rigs and animated FOV), Collada/FBX camera nodes through Assimp, JSON or CSV keys (a Blender export script is in the docs), GoldSrc `trigger_camera` + `path_corner` | `media/<name>.gcam`: position, rotation and FOV keyframe tracks, reduced to tolerances in units and degrees, s16 fixed point or f32, read by `port/gc_cam.c` into GX matrices or GoldSrc view angles; see [docs/camera.md](docs/camera.md) | `camera.convert` (`gxbake camera`, `[[camera]]` in a `gxbake.toml`) |
 | Audio (WAV, MP3, OGG, FLAC, AIFF, VOC, Opus…) | `media/<name>.gcpcm` (48 kHz stereo, s16 big-endian); PCM WAV needs no ffmpeg | `build_gcpcm_companion` |
@@ -265,11 +265,21 @@ Both read the PC releases. Nothing from either game is in the repository; the te
 
 **FFVII.** Unpack `char.lgp` with `gxbake extract char.lgp -o char`, then convert a skeleton. An `.hrc` names its bones and the `.rsd` resources on each; an `.rsd` names the `.p` polygon model and its `.tex` textures. The game picks animations in its field scripts, so name them in a `.ff7mdl` manifest (`{"skeleton": "aaaa.hrc", "animations": ["acfe.a"]}`); the first one also sets the rest pose. `gxbake ff7 aaaa.hrc --anims` lists the `.a` files beside it with the right bone count. Untextured groups keep their vertex colours in a palette skin, and triangles are turned to agree with their normals, since FF7 winds them both ways. Adding the extracted folder lists the skeletons and manifests and leaves out the `.p` parts. Battle models come from `battle.lgp` (`gxbake extract battle.lgp -o battle`): add a `<base>aa` skeleton (Cloud is `rtaa`) and its parts (`rtam`, `rtan`, …), textures (`rtac`, …) and body animations from the `rtda` pack come with it, one sequence per pack slot (`anim00`, `anim01`, …). Settings: **Units per FF7 unit** (2.5, field), **Battle units per FF7 unit** (auto fits each battle model to 72 units tall; set a number to keep a cast in proportion) and **Turn**. Not converted: battle weapons and weapon animations, battle locations, the world map and battle scenes.
 
+## Material maps
+
+`gxbake maps` makes normal, displacement, ambient-occlusion and specular maps from a height picture, or a normal map from four photos lit from above, left, right and below, with every setting of [NormalMap-Online](https://github.com/cpetry/NormalMap-Online) (strength, level, Sobel/Scharr, blur/sharpen, inverts, Z range, AO and specular mean/range/falloff), reimplemented natively; `--exact` matches the web app's output. `gxbake material` goes further from one colour photo: delit albedo, height, normal (five edge detectors), bump, roughness, metallic, AO and specular, with seamless wrap/mirror/replicate edges, make-tileable, and optional local ONNX models (`gxbake[ai]`, no downloads or keys). Both write image files named for `gxbake pbr`, packed textures (normal + AO in alpha, ORM, IA8 normal) and GX TPLs, bake straight into the `pbr` presets, run as `[[maps]]`/`[[material]]` rules in `gxbake build`, and have a **Material Maps…** window with live previews. See [docs/material-maps.md](docs/material-maps.md).
+
+```sh
+gxbake maps bumps/ -o build/maps --gx --pack normal-ao
+gxbake material photos/stone.jpg -o build/mats --preset lit --seamless mirror --make-tileable 0.1
+```
+
 ## The app
 
 - Drag files or a whole gamedir onto the window, or use **Add Files…** / **Add Folder…**.
 - Expand a WAD, BSP, model, texture pack or skybox to preview each texture in it.
 - **Convert Video…** turns any video into `<output>/media/<name>.thp` with the THP settings (see [docs/video.md](docs/video.md)).
+- **Material Maps…** (Ctrl+M) opens the map generator: drop a height picture, four lit photos or a colour photo, move the sliders, watch the maps and a lit preview update, then export images, packs and TPLs (see [Material maps](#material-maps)).
 - **Add Skybox…** makes the six sky sides from a panorama, cubemap cross or strip, photo, or six face images (see [Skies from panoramas](#skies-from-panoramas)).
 - The middle panes show the source next to the decoded GameCube result, with PSNR and byte counts in the **Inspector** tab.
 ## USD import (FreeUSD)
@@ -289,6 +299,7 @@ gxbake            # opens the app
 gxbake convert path/to/valve -o out --cache ~/.cache/gxbake
 gxbake inspect path/to/file.gct
 gxbake validate staged/valve   # same checks as the disc builder
+gxbake endian staged/valve     # GameCube files big-endian? (see docs/byte-order.md)
 gxbake budget staged/valve     # per-map memory report
 gxbake extract hl2_misc_dir.vpk -o unpacked --match 'models/*' --match 'materials/*'
 gxbake pack list staged/valve/media/wt_c1a0.gct --sort size
@@ -311,7 +322,7 @@ pip install -e ".[dev]"
 pyinstaller packaging/gxbake.spec    # → dist/GxBake (GxBake.exe on Windows, GxBake.app on macOS)
 ```
 
-The executable opens the app when run with no arguments or with file paths. With a subcommand (`convert`, `inspect`, `validate`, `budget`, `fit`, `sfx`, `disc`, `slim`, `pack`, `sky`, `extract`, `vbf`, `formats`, `decode`) it runs as the CLI. The `build` GitHub workflow runs the tests and builds the executable for Linux, Windows and macOS on every push.
+The executable opens the app when run with no arguments or with file paths. With a subcommand (`convert`, `inspect`, `validate`, `endian`, `budget`, `fit`, `sfx`, `disc`, `slim`, `pack`, `sky`, `extract`, `vbf`, `formats`, `decode`) it runs as the CLI. The `build` GitHub workflow runs the tests and builds the executable for Linux, Windows and macOS on every push.
 
 ## Layout
 

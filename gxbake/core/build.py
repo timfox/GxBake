@@ -31,6 +31,13 @@ Manifest (TOML or JSON), paths relative to the manifest:
 	preset = "lit"          # prelit | lit | emboss | indirect
 	env = "sky/studio.hdr"  # sphere map for the indirect preset
 
+	[[maps]]                # height pictures / 4 lit photos → normal, displacement, AO, specular
+	inputs = ["bumps/*.png"]
+	gx = true               # also IA8/I4/I8 TPLs under the budget; pack = ["normal-ao"] for one RGBA
+	normal = { strength = 2.5, level = 7 }
+	[[material]]            # colour photos → generated PBR set (matgen), optionally baked for GX
+	inputs = ["photos/*.jpg"]
+	preset = "lit"
 	[[hdr]]                 # EXR/HDR/PFM → tone-mapped textures or overbright lightmaps
 	inputs = ["lightmaps/*.exr"]
 	mode = "lightmap"       # texture | lightmap
@@ -57,6 +64,7 @@ Manifest (TOML or JSON), paths relative to the manifest:
 	fps = 15
 	size = "320x240"        # at most what the port uploads
 	audio = true
+	legacy = false          # true: little-endian GCV2/GCPA for ports older than the GCV3/GCPB player
 	[[gi]]                  # GoldSrc BSPs → radiosity lightmaps (docs/gi.md)
 	inputs = ["maps/*.bsp"]
 	bounces = 3             # light bounces between surfaces
@@ -92,12 +100,12 @@ from typing import Callable
 
 import numpy as np
 
-from . import autotex, gct, tpl
+from . import autotex, byteorder, gct, tpl
 from .budget import parse_size
 
 STATE_FILE = ".gxbake-build.json"
 CONTAINERS = ("tpl", "bti", "gct")
-RULE_KINDS = ("textures", "pbr", "hdr", "sphere", "sky", "camera", "gi", "intro", "chanpack", "dl")
+RULE_KINDS = ("textures", "pbr", "maps", "material", "hdr", "sphere", "sky", "camera", "gi", "intro", "chanpack", "dl")
 GI_BUDGET = "800K"	# the port's lightmap atlas window (vid_gamecube.c GC_PackCapLightmapAtlas)
 
 
@@ -311,11 +319,51 @@ def _env_sphere(rule_env, root: Path, size: int, roughness: float, opts: dict) -
 	return hdr.sphere_map(src, size, float(opts.get("yaw", 270.0)), float(opts.get("pitch", 0.0)), roughness)
 
 
+def _pbr_unit(mat, g: dict, root: Path, out: Path, preview: Path | None) -> Unit:
+	"""One pbr.Material baked for a preset: its jobs plus a writer for TPL/BTI, .gxmat.json and .gxm."""
+	from . import pbr
+
+	preset = g.get("preset", "lit")
+	container = g.get("container", "tpl")
+	light = g.get("light")
+	if isinstance(light, str):
+		light = tuple(float(x) for x in light.split(","))
+	env_rough = g.get("env_roughness", "auto")
+	env = None
+	if preset == "indirect" and g.get("env"):
+		r = float(np.median(mat.maps["roughness"])) if env_rough == "auto" and "roughness" in mat.maps else \
+			0.0 if env_rough == "auto" else float(env_rough)
+		env = _env_sphere(g["env"], root, int(g.get("env_size", 128)), r, g)
+	bo = pbr.BakeOptions(preset=preset, max_edge=int(g.get("max_edge", 256)), min_db=float(g.get("min_db", 36.0)),
+		mipmaps=bool(g.get("mipmaps", True)), detail=float(g.get("detail", 1.0)),
+		ao_strength=float(g.get("ao_strength", 1.0)), spec_strength=float(g.get("spec_strength", 0.6)),
+		ambient=float(g.get("ambient", 0.55)), env=env, env_name=str(g.get("env", "")),
+		ao_from_height=bool(g.get("ao_from_height", True)))
+	if light:
+		bo.light = tuple(light)
+	baked = pbr.bake(mat, bo)
+	stem = out / safe_name(mat.name)
+
+	def write_mat(placed, baked=baked, stem=stem, container=container):
+		res = write_images(placed, stem, container)
+		desc = {"material": baked.material.name, "preset": baked.preset,
+			"container": res[0].path.name if container == "tpl" else [r.path.name for r in res],
+			"maps": [{"index": i, **autotex.summary(p), "map": p.job.meta.get("map")} for i, p in enumerate(placed)],
+			"tev": baked.tev, "sources": baked.material.sources, "notes": baked.notes}
+		res.append(_save(stem.with_suffix(".gxmat.json"), json.dumps(desc, indent=1).encode(), "gxmat"))
+		if container == "tpl":
+			res.append(_save(stem.with_suffix(".gxm"), pbr.gxm_bytes(baked.preset,
+				[p.job.meta.get("map") for p in placed], baked.tev["alpha"], baked.material.alpha_cutoff), "gxm"))
+		return res + _preview(placed, preview)
+
+	return Unit("pbr", mat.name, baked.jobs, write_mat, [], notes=baked.notes,
+		info={"preset": preset, "tev_stages": baked.tev["tev_stages"]})
+
+
 def pbr_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
 	from . import pbr
 
 	g = {**defaults, **rule.options}
-	preset = g.get("preset", "lit")
 	paths: list[Path] = []
 	for raw in rule.inputs:
 		p = Path(raw)
@@ -331,41 +379,7 @@ def pbr_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path |
 	container = g.get("container", "tpl")
 	if container == "gct":
 		raise ValueError("pbr rules write TPL or BTI; use gct_base = \"name.gct\" to also pack the base maps for the port")
-	light = g.get("light")
-	if isinstance(light, str):
-		light = tuple(float(x) for x in light.split(","))
-	env_rough = g.get("env_roughness", "auto")
-	units = []
-	for mat in mats:
-		env = None
-		if preset == "indirect" and g.get("env"):
-			r = float(np.median(mat.maps["roughness"])) if env_rough == "auto" and "roughness" in mat.maps else \
-				0.0 if env_rough == "auto" else float(env_rough)
-			env = _env_sphere(g["env"], root, int(g.get("env_size", 128)), r, g)
-		bo = pbr.BakeOptions(preset=preset, max_edge=int(g.get("max_edge", 256)), min_db=float(g.get("min_db", 36.0)),
-			mipmaps=bool(g.get("mipmaps", True)), detail=float(g.get("detail", 1.0)),
-			ao_strength=float(g.get("ao_strength", 1.0)), spec_strength=float(g.get("spec_strength", 0.6)),
-			ambient=float(g.get("ambient", 0.55)), env=env, env_name=str(g.get("env", "")),
-			ao_from_height=bool(g.get("ao_from_height", True)))
-		if light:
-			bo.light = tuple(light)
-		baked = pbr.bake(mat, bo)
-		stem = out / safe_name(mat.name)
-
-		def write_mat(placed, baked=baked, stem=stem, container=container):
-			res = write_images(placed, stem, container)
-			desc = {"material": baked.material.name, "preset": baked.preset,
-				"container": res[0].path.name if container == "tpl" else [r.path.name for r in res],
-				"maps": [{"index": i, **autotex.summary(p), "map": p.job.meta.get("map")} for i, p in enumerate(placed)],
-				"tev": baked.tev, "sources": baked.material.sources, "notes": baked.notes}
-			res.append(_save(stem.with_suffix(".gxmat.json"), json.dumps(desc, indent=1).encode(), "gxmat"))
-			if container == "tpl":
-				res.append(_save(stem.with_suffix(".gxm"), pbr.gxm_bytes(baked.preset,
-					[p.job.meta.get("map") for p in placed], baked.tev["alpha"], baked.material.alpha_cutoff), "gxm"))
-			return res + _preview(placed, preview)
-
-		units.append(Unit("pbr", mat.name, baked.jobs, write_mat, [], notes=baked.notes,
-			info={"preset": preset, "tev_stages": baked.tev["tev_stages"]}))
+	units = [_pbr_unit(mat, g, root, out, preview) for mat in mats]
 	gb = g.get("gct_base")
 	if gb and units:
 		bases = [u for u in units]
@@ -380,6 +394,149 @@ def pbr_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path |
 			jobs.append(autotex.TexJob(safe_name(u.name, 15), j.rgba, ("CMPR",), j.min_db, j.max_edge, j.min_edge,
 				j.mipmaps, True, "repeat", j.weight, meta={"material": u.name, "map": "base"}))
 		units.append(Unit("pbr", path.name, jobs, write_gct))
+	return units
+
+
+# keys of a [[maps]] rule that are about writing, not about the maps themselves
+MAPS_WRITE_KEYS = {"format", "bits", "quality", "gx", "container", "pack", "pictures", "recursive", "exclude",
+	"min_db", "max_edge", "min_edge", "mipmaps", "budget", "preview", "role", "formats", "pow2", "wrap", "weight",
+	"set", "lit_preview", "name"}
+
+
+def maps_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	"""Height pictures (or four-direction photo sets) → normal/displacement/AO/specular maps
+	(NormalMap-Online's maths, core/normalmap.py) as image files and, with gx = true, GX textures."""
+	from . import normalmap as nm
+
+	g = {**{k: v for k, v in defaults.items() if k in MAPS_WRITE_KEYS}, **rule.options}
+	mo = nm.MapOptions.from_dict({k: v for k, v in rule.options.items() if k not in MAPS_WRITE_KEYS})
+	fmt = str(g.get("format", "png")).lower().lstrip(".")
+	if fmt not in (*nm.IMAGE_FORMATS, "none"):
+		raise ValueError(f"maps format must be one of {', '.join(nm.IMAGE_FORMATS)} or none")
+	gx = bool(g.get("gx", fmt == "none"))
+	container = g.get("container", "tpl")
+	if container not in ("tpl", "bti"):
+		raise ValueError("maps rules write TPL or BTI")
+	packs = g.get("pack", [])
+	packs = tuple(packs.replace(",", " ").split() if isinstance(packs, str) else packs)
+	for pk in packs:
+		if pk not in nm.PACKS:
+			raise ValueError(f"unknown pack {pk!r} (choose from {', '.join(nm.PACKS)})")
+	files = [(f, b) for f, b in expand(rule.inputs, root, recursive=bool(g.get("recursive", True))) if not nm.is_generated(f)]
+	exclude = g.get("exclude", [])
+	files = [(f, b) for f, b in files if not any(fnmatch.fnmatch(f.name, x) or fnmatch.fnmatch(str(f), x) for x in exclude)]
+	base_of = dict(files)
+	mode = g.get("pictures", "auto")	# auto: complete _above/_left/_right/_below sets are photo sets
+	explicit = g.get("set")	# {above = …, left = …, right = …, below = …}: one photo set by hand
+	if explicit:
+		ps = {k: (Path(v) if Path(v).is_absolute() else root / v) for k, v in explicit.items()}
+		sets, singles = {str(g.get("name") or nm.picture_direction(ps["above"]) and nm.picture_direction(ps["above"])[0]
+			or ps["above"].stem): ps}, []
+	elif mode in (True, "auto"):
+		sets, singles = nm.group_pictures([f for f, _ in files])
+		if mode is True and singles:
+			raise ValueError("pictures = true but these files have no _above/_left/_right/_below set: "
+				+ ", ".join(p.name for p in singles[:5]))
+	else:
+		sets, singles = {}, [f for f, _ in files]
+	sources = [(name, None, ps) for name, ps in sets.items()] + [(f.stem, f, None) for f in singles]
+	units = []
+	for name, f, ps in sources:
+		first = f if f is not None else ps["above"]
+		rel = _rel_stem(first.with_name(safe_name(name) + first.suffix), base_of.get(first, first.parent))
+		ms = nm.generate(f, mo, pictures=ps)
+		stem = (out / rel)
+		jobs = nm.tex_jobs(ms, stem.name, int(g.get("max_edge", 256)), float(g.get("min_db", 38.0)), packs) if gx else []
+		for j in jobs:
+			j.mipmaps = bool(g.get("mipmaps", True))
+
+		def write(placed, ms=ms, stem=stem):
+			res = []
+			if fmt != "none":
+				for p in nm.write(ms, stem.parent, stem.name, fmt, int(g.get("bits", 8)), packs, int(g.get("quality", 95))):
+					res.append(Written(p, p.stat().st_size, "image"))
+			if placed:
+				res += write_images(placed, stem, container) + _preview(placed, preview)
+			if g.get("lit_preview"):
+				from PIL import Image
+
+				f = stem.parent / f"{stem.name}_lit.png"
+				f.parent.mkdir(parents=True, exist_ok=True)
+				Image.fromarray(nm.preview(ms, z_range=mo.normal.z_range)).save(f)
+				res.append(Written(f, f.stat().st_size, "preview"))
+			return res
+
+		units.append(Unit("maps", name, jobs, write, [f] if f is not None else list(ps.values()),
+			info={"source": ms.source, "maps": list(ms.maps), "size": list(ms.height.shape[::-1])}))
+	return units
+
+
+MATERIAL_WRITE_KEYS = MAPS_WRITE_KEYS | {"preset", "model", "models", "tile", "overlap", "threads", "env", "env_size",
+	"env_roughness", "light", "detail", "ao_strength", "spec_strength", "ambient", "tonemap", "exposure", "yaw", "pitch",
+	"ao_from_height"}
+
+
+def material_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	"""Colour photos → a full generated PBR set (core/matgen.py: albedo, normal, height, roughness, metallic,
+	AO, specular), written as images and, with preset = "lit"/…, baked for GX through the pbr presets."""
+	from . import matgen, modelgen
+	from . import normalmap as nm
+
+	g = {**{k: v for k, v in defaults.items() if k in MATERIAL_WRITE_KEYS}, **rule.options}
+	go = matgen.GenOptions.from_dict({k: v for k, v in rule.options.items() if k not in MATERIAL_WRITE_KEYS})
+	fmt = str(g.get("format", "png")).lower().lstrip(".")
+	if fmt not in (*matgen.IMAGE_FORMATS, "none"):
+		raise ValueError(f"material format must be one of {', '.join(matgen.IMAGE_FORMATS)} or none")
+	preset = g.get("preset")
+	if preset is not None:
+		from .pbr import PRESETS
+
+		if preset not in PRESETS:
+			raise ValueError(f"unknown preset {preset!r} (one of {', '.join(PRESETS)})")
+	models = g.get("models", g.get("model", []))
+	models = [models] if isinstance(models, str) else list(models)
+	models = [m if "=" not in m or Path(m.split("=", 1)[1]).is_absolute() else m.split("=", 1)[0] + "=" + str(root / m.split("=", 1)[1])
+		for m in models]
+	be = modelgen.backend(models, g.get("tile"), g.get("overlap"), int(g.get("threads", 0)))
+	files = [(f, b) for f, b in expand(rule.inputs, root, recursive=bool(g.get("recursive", True)))
+		if not nm.is_generated(f) and not any(f.stem.lower().endswith("_" + s) for s in matgen.SUFFIX.values())]
+	exclude = g.get("exclude", [])
+	files = [(f, b) for f, b in files if not any(fnmatch.fnmatch(f.name, x) or fnmatch.fnmatch(str(f), x) for x in exclude)]
+	units = []
+	for f, b in files:
+		rel = _rel_stem(f, b)
+		mat = matgen.generate(f, go, safe_name(f.stem), be)
+		stem = out / rel
+
+		def write_images_only(mat=mat, stem=stem):
+			res = []
+			if fmt != "none":
+				for p in matgen.write(mat, stem.parent, stem.name, fmt, int(g.get("bits", 8)), int(g.get("quality", 95))):
+					res.append(Written(p, p.stat().st_size, "image"))
+			if g.get("lit_preview"):
+				from PIL import Image
+
+				pth = stem.parent / f"{stem.name}_lit.png"
+				pth.parent.mkdir(parents=True, exist_ok=True)
+				Image.fromarray(matgen.preview(mat)).save(pth)
+				res.append(Written(pth, pth.stat().st_size, "preview"))
+			return res
+
+		if preset:
+			u = _pbr_unit(matgen.to_pbr(mat, go.normal.convention), {**g, "preset": preset}, root, stem.parent, preview)
+			inner = u.write
+
+			def write_both(placed, inner=inner, wio=write_images_only):
+				return wio() + inner(placed)
+
+			u.write = write_both
+			u.kind = "material"
+			u.inputs = [f]
+			u.notes = mat.notes + u.notes
+		else:
+			u = Unit("material", mat.name, [], lambda placed, w=write_images_only: w(), [f], notes=mat.notes)
+		u.info = {**u.info, "maps": list(mat.maps)}
+		units.append(u)
 	return units
 
 
@@ -542,7 +699,7 @@ def intro_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path
 
 	def write_intro(placed, files=files):
 		res = intro.build(files, out, names=names, width=w, height=h, fps=int(g.get("fps", media.GCVID_FPS_NUM)),
-			audio=bool(g.get("audio", True)), log=lambda m: None)
+			audio=bool(g.get("audio", True)), legacy=bool(g.get("legacy", False)), log=lambda m: None)
 		written = [Written(res.playlist, res.playlist.stat().st_size, "playlist")]
 		for c in res.clips:
 			written += [Written(p, p.stat().st_size, k) for p, k in ((c.video, "gcvid"), (c.audio, "gcpcm")) if p]
@@ -623,7 +780,7 @@ def dl_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | 
 	return units
 
 
-BUILDERS = {"textures": texture_units, "pbr": pbr_units, "hdr": hdr_units, "sphere": sphere_units, "sky": sky_units,
+BUILDERS = {"textures": texture_units, "pbr": pbr_units, "maps": maps_units, "material": material_units, "hdr": hdr_units, "sphere": sphere_units, "sky": sky_units,
 	"camera": camera_units, "gi": gi_units, "intro": intro_units, "chanpack": chanpack_units, "dl": dl_units}
 
 
@@ -637,7 +794,9 @@ def run_units(units: list[Unit], budget: int = 0, workers: int = 1) -> GroupResu
 	results = []
 	for u in units:
 		placed = [next(it) for _ in u.jobs]
-		results.append(UnitResult(u, placed, u.write(placed)))
+		written = u.write(placed)
+		byteorder.enforce([w.path for w in written])	# GameCube files are big-endian
+		results.append(UnitResult(u, placed, written))
 	return GroupResult(budget, rep.total, rep.fits, results)
 
 
@@ -695,10 +854,13 @@ def _fingerprint(rule: Rule, root: Path, settings: dict) -> str:
 		{k: v for k, v in settings.items() if k not in ("jobs",)}], sort_keys=True, default=str).encode())
 	files: list[Path] = []
 	extra = []
-	for key in ("env", "rad", "wads"):
+	for key in ("env", "rad", "wads", "model", "models", "set"):
 		v = rule.options.get(key)
+		if isinstance(v, dict):
+			v = list(v.values())
 		if v:
-			extra += [v] if isinstance(v, str) else list(v)
+			vs = [v] if isinstance(v, str) else list(v)
+			extra += [x.split("=", 1)[-1] if key in ("model", "models") else x for x in vs]
 	if rule.kind == "chanpack":	# the channel maps sit next to the colour maps
 		for tmpl in (rule.options.get("channels") or {}).values():
 			for raw in rule.inputs:
@@ -830,6 +992,23 @@ container = "tpl"    # tpl | bti | gct
 # preset = "lit"       # prelit | lit | emboss | indirect
 # env = "sky/studio.hdr"
 # gct_base = "materials.gct"   # also pack every base map for the port's world-texture loader
+
+# [[maps]]             # height pictures (or _above/_left/_right/_below photo sets) → normal, AO, specular, displacement
+# inputs = ["bumps/*.png"]
+# maps = ["normal", "ao", "specular", "displacement"]
+# format = "png"       # png | tga | tif | jpg | bmp | webp | none; named <stem>_normal/_ao/_specular/_height
+# gx = true            # also TPL: normal as IA8 (X in I, Y in A), the rest I4/I8, under the budget
+# pack = ["normal-ao"] # normal-ao | normal-spec | orm | ia8-normal: several maps in one texture
+# normal = { strength = 2.5, level = 7, filter = "sobel", convention = "opengl" }
+# ao = { strength = 0.5, mean = 1, range = 1 }
+
+# [[material]]         # colour photos → generated albedo, normal, height, roughness, metallic, AO, specular
+# inputs = ["photos/*.jpg"]
+# seamless = "wrap"    # wrap (tiling) | mirror | replicate (photo edges)
+# make_tileable = 0.1  # cross-fade borders so a photo tiles
+# preset = "lit"       # also bake for GX through the pbr presets (prelit | lit | emboss | indirect)
+# model = ["normal=models/normal.onnx"]   # optional local ONNX models (pip install onnxruntime)
+# roughness = { contrast = 1.2, low = 0.3, high = 0.95 }
 
 # [[hdr]]
 # inputs = ["lightmaps/*.exr"]

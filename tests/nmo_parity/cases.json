@@ -1,0 +1,238 @@
+{
+ "W": 40,
+ "H": 24,
+ "cases": {
+  "normal_default": {
+   "shader": "NormalMapShader",
+   "uniforms": {
+    "type": 0,
+    "dz": 51.6,
+    "dimensions": [
+     40,
+     24,
+     0
+    ],
+    "heightOffset": 0
+   },
+   "textures": {
+    "tHeightMap": "height.png"
+   },
+   "blur": null
+  },
+  "normal_scharr_half": {
+   "shader": "NormalMapShader",
+   "uniforms": {
+    "type": 1,
+    "dz": 33,
+    "dimensions": [
+     40,
+     24,
+     0
+    ],
+    "heightOffset": 1,
+    "invertR": -1
+   },
+   "textures": {
+    "tHeightMap": "height.png"
+   },
+   "blur": null
+  },
+  "normal_inv": {
+   "shader": "NormalMapShader",
+   "uniforms": {
+    "type": 0,
+    "dz": 16.25,
+    "dimensions": [
+     40,
+     24,
+     0
+    ],
+    "heightOffset": 0,
+    "invertG": -1,
+    "invertH": -1
+   },
+   "textures": {
+    "tHeightMap": "colour.png"
+   },
+   "blur": null
+  },
+  "normal_blur": {
+   "shader": "NormalMapShader",
+   "uniforms": {
+    "type": 0,
+    "dz": 51.6,
+    "dimensions": [
+     40,
+     24,
+     0
+    ],
+    "heightOffset": 0
+   },
+   "textures": {
+    "tHeightMap": "height.png"
+   },
+   "blur": [
+    -0.04,
+    -0.06666666666666667
+   ]
+  },
+  "normal_sharp": {
+   "shader": "NormalMapShader",
+   "uniforms": {
+    "type": 0,
+    "dz": 51.6,
+    "dimensions": [
+     40,
+     24,
+     0
+    ],
+    "heightOffset": 0
+   },
+   "textures": {
+    "tHeightMap": "height.png"
+   },
+   "blur": [
+    0.025,
+    0.04166666666666667
+   ]
+  },
+  "pictures": {
+   "shader": "NormalMapFromPicturesShader",
+   "uniforms": {
+    "dz": 51.6,
+    "dimensions": [
+     40,
+     24,
+     0
+    ],
+    "heightOffset": 0
+   },
+   "textures": {
+    "tAbove": "above.png",
+    "tLeft": "left.png",
+    "tRight": "right.png",
+    "tBelow": "below.png"
+   },
+   "blur": null
+  },
+  "pic_height": {
+   "shader": "NormalToHeightShader",
+   "uniforms": {},
+   "textures": {
+    "tAbove": "above.png",
+    "tLeft": "left.png",
+    "tRight": "right.png",
+    "tBelow": "below.png"
+   },
+   "blur": null
+  },
+  "disp_default": {
+   "shader": "NMO_DisplacementShader",
+   "uniforms": {
+    "contrast": -0.5,
+    "invert": 0,
+    "flipY": 0
+   },
+   "textures": {
+    "tHeight": "height.png"
+   },
+   "blur": null
+  },
+  "disp_inv": {
+   "shader": "NMO_DisplacementShader",
+   "uniforms": {
+    "contrast": 0.4,
+    "invert": 1,
+    "flipY": 0
+   },
+   "textures": {
+    "tHeight": "height.png"
+   },
+   "blur": [
+    -0.03,
+    -0.05
+   ]
+  },
+  "ao_default": {
+   "shader": "NMO_AmbientOcclusionShader",
+   "uniforms": {
+    "range": 1,
+    "strength": 0.5,
+    "mean": 1,
+    "level": 1,
+    "invert": 0,
+    "flipY": 0
+   },
+   "textures": {
+    "tHeight": "height.png"
+   },
+   "blur": null
+  },
+  "ao_tuned": {
+   "shader": "NMO_AmbientOcclusionShader",
+   "uniforms": {
+    "range": 0.4,
+    "strength": 0.8,
+    "mean": 0.6,
+    "level": 1,
+    "invert": 1,
+    "flipY": 0
+   },
+   "textures": {
+    "tHeight": "height.png"
+   },
+   "blur": [
+    0.02,
+    0.03333333333333333
+   ]
+  },
+  "spec_default": {
+   "shader": "NMO_SpecularShader",
+   "uniforms": {
+    "range": 1,
+    "strength": 1,
+    "mean": 1,
+    "falloff": 1,
+    "invert": 0,
+    "flipY": 0
+   },
+   "textures": {
+    "tHeight": "height.png"
+   },
+   "blur": null
+  },
+  "spec_no": {
+   "shader": "NMO_SpecularShader",
+   "uniforms": {
+    "range": 0.3,
+    "strength": 0.7,
+    "mean": 0.5,
+    "falloff": 0,
+    "invert": 1,
+    "flipY": 0
+   },
+   "textures": {
+    "tHeight": "height.png"
+   },
+   "blur": null
+  },
+  "spec_sq": {
+   "shader": "NMO_SpecularShader",
+   "uniforms": {
+    "range": 0.5,
+    "strength": 0.9,
+    "mean": 0.8,
+    "falloff": 2,
+    "invert": 0,
+    "flipY": 0
+   },
+   "textures": {
+    "tHeight": "height.png"
+   },
+   "blur": [
+    -0.015,
+    -0.025
+   ]
+  }
+ }
+}

@@ -1,0 +1,32 @@
+<!doctype html><html><body>
+<script src="three.min.js"></script><script src="CopyShader.js"></script><script src="EffectComposer.js"></script>
+<script src="MaskPass.js"></script><script src="RenderPass.js"></script><script src="ShaderPass.js"></script>
+<script src="NormalMapShader.js"></script><script src="NormalToHeightShader.js"></script><script src="NormalMapFromPicturesShader.js"></script>
+<script src="AmbientOcclusionShader.js"></script><script src="DisplacementShader.js"></script><script src="SpecularShader.js"></script>
+<script src="HorizontalBlurShader.js"></script><script src="VerticalBlurShader.js"></script>
+<script>
+function loadImg(src){return new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.src=src;});}
+function tex(img){const t=new THREE.Texture(img);t.wrapS=t.wrapT=THREE.ClampToEdgeWrapping;t.minFilter=t.magFilter=THREE.NearestFilter;t.needsUpdate=true;return t;}
+// shader: global name; uniforms: {name:value}; texs: {name:dataURL}; vh: [v,h] blur uniforms or null
+async function run(shaderName, unif, texs, w, h, vh){
+  const canvas=document.createElement('canvas'); canvas.width=w; canvas.height=h;
+  const r=new THREE.WebGLRenderer({alpha:true,antialias:true,canvas:canvas,preserveDrawingBuffer:true});
+  r.setClearColor(0x000000,0); r.setSize(w,h);
+  const cam=new THREE.OrthographicCamera(-0.5,0.5,0.5,-0.5,0,1); const scene=new THREE.Scene();
+  const sh=window[shaderName]||THREE[shaderName]; const u=THREE.UniformsUtils.clone(sh.uniforms);
+  for(const k in unif) u[k].value=unif[k];
+  for(const k in texs) u[k].value=tex(await loadImg(texs[k]));
+  const m=new THREE.ShaderMaterial({fragmentShader:sh.fragmentShader,vertexShader:sh.vertexShader,uniforms:u}); m.transparent=true;
+  scene.add(new THREE.Mesh(new THREE.PlaneBufferGeometry(1,1,1,1),m));
+  const rtp={minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat,stencilBufer:false};
+  const comp=new THREE.EffectComposer(r,new THREE.WebGLRenderTarget(w,h,rtp)); comp.setSize(w,h);
+  const rp=new THREE.RenderPass(scene,cam); comp.addPass(rp);
+  const gy=new THREE.ShaderPass(THREE.VerticalBlurShader), gx=new THREE.ShaderPass(THREE.HorizontalBlurShader);
+  gy.uniforms.v.value=vh?vh[0]:0; gx.uniforms.h.value=vh?vh[1]:0; gx.renderToScreen=true;
+  comp.addPass(gy); comp.addPass(gx); comp.render(1/60);
+  const gl=r.getContext(); const px=new Uint8Array(w*h*4); gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,px);
+  const out=new Array(w*h*4);
+  for(let y=0;y<h;y++) for(let x=0;x<w*4;x++) out[y*w*4+x]=px[(h-1-y)*w*4+x];
+  return out;
+}
+</script></body></html>
