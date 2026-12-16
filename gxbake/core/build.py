@@ -51,6 +51,12 @@ Manifest (TOML or JSON), paths relative to the manifest:
 	combine = "cam_c1a0.gcam"   # every clip in one file (default: one .gcam per source)
 	pos_tol = 0.25          # GoldSrc units; rot_tol (degrees), fov_tol (degrees)
 	max_bytes = "4K"        # loosen the tolerances until the file fits
+	[[intro]]               # startup bumpers → media/<name>.gcvid + .gcpcm, in order in media/StartupVids.txt
+	inputs = ["movies/studio.mp4", "movies/engine.mov"]   # play order; a glob is sorted by name
+	output = ""             # the game folder (default: [build] output)
+	fps = 15
+	size = "320x240"        # at most what the port uploads
+	audio = true
 	[[gi]]                  # GoldSrc BSPs → radiosity lightmaps (docs/gi.md)
 	inputs = ["maps/*.bsp"]
 	bounces = 3             # light bounces between surfaces
@@ -80,7 +86,7 @@ from .budget import parse_size
 
 STATE_FILE = ".gxbake-build.json"
 CONTAINERS = ("tpl", "bti", "gct")
-RULE_KINDS = ("textures", "pbr", "hdr", "sphere", "sky", "camera", "gi")
+RULE_KINDS = ("textures", "pbr", "hdr", "sphere", "sky", "camera", "gi", "intro")
 GI_BUDGET = "800K"	# the port's lightmap atlas window (vid_gamecube.c GC_PackCapLightmapAtlas)
 
 
@@ -512,8 +518,32 @@ def gi_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | 
 	return units
 
 
+def intro_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	"""One unit for the whole playlist: the clips are converted and listed in the order given."""
+	from . import intro, media
+
+	g = {**rule.options}
+	files = [f for f, _b in expand(rule.inputs, root, media.VIDEO_EXTENSIONS)]
+	if not files:
+		raise ValueError(f"an [[intro]] rule matched no video files: {', '.join(rule.inputs)}")
+	w, h = (int(v) for v in str(g.get("size", f"{media.GCVID_WIDTH}x{media.GCVID_HEIGHT}")).lower().split("x"))
+	names = g.get("names")
+
+	def write_intro(placed, files=files):
+		res = intro.build(files, out, names=names, width=w, height=h, fps=int(g.get("fps", media.GCVID_FPS_NUM)),
+			audio=bool(g.get("audio", True)), log=lambda m: None)
+		written = [Written(res.playlist, res.playlist.stat().st_size, "playlist")]
+		for c in res.clips:
+			written += [Written(p, p.stat().st_size, k) for p, k in ((c.video, "gcvid"), (c.audio, "gcpcm")) if p]
+		return written
+
+	return [Unit("intro", intro.PLAYLIST, [], write_intro, files,
+		notes=[f"{i}. {f.name}" for i, f in enumerate(files, 1)],
+		info={"clips": [str(f) for f in files]})]
+
+
 BUILDERS = {"textures": texture_units, "pbr": pbr_units, "hdr": hdr_units, "sphere": sphere_units, "sky": sky_units,
-	"camera": camera_units, "gi": gi_units}
+	"camera": camera_units, "gi": gi_units, "intro": intro_units}
 
 
 # -- placing and writing ------------------------------------------------------------------------------
@@ -649,12 +679,12 @@ def build(manifest: Path, force: bool = False, dry_run: bool = False, workers: i
 				one = Rule("gi", [str(f)], r.output, {**r.options, "budget": r.get("budget", GI_BUDGET)})
 				groups.setdefault(f"gi#{i}:{f.stem}", []).append(one)
 			continue
-		key = f"{r.kind}#{i}" if r.get("budget") is not None else "shared"
+		key = f"{r.kind}#{i}" if r.get("budget") is not None or r.kind == "intro" else "shared"
 		groups.setdefault(key, []).append(r)
 	results: dict[str, GroupResult] = {}
 	new_state = dict(state)
 	for key, rs in groups.items():
-		budget = shared if key == "shared" else parse_size(str(rs[0].get("budget")))
+		budget = shared if key == "shared" else parse_size(str(rs[0].get("budget", 0)))
 		fp = hashlib.sha256("".join(_fingerprint(r, root, settings) for r in rs).encode()).hexdigest()
 		prev = state.get(key, {})
 		if not force and prev.get("fingerprint") == fp and all(Path(f).exists() for f in prev.get("files", [])):

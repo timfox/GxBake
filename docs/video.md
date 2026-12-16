@@ -53,3 +53,29 @@ See [port/README.md](../port/README.md#thp-movies-thp) for where it hooks into `
 ## GCVID or THP?
 
 `gxbake convert` still makes `.gcvid` + `.gcpcm` by default, because that is what the port plays today. GCVID stores RGB565 tiles with an 8×8 delta, so it costs almost no CPU to play, but every changed tile is stored raw: a fully changing 320×240 frame is 150 KiB. On FFmpeg's `testsrc2` pattern at the same 320×240 and 15 fps, GCVID is 2.2 MB for 4 seconds and THP (q80) 0.54 MB, 4× smaller; footage with more motion and detail widens the gap, a static picture narrows it. THP also carries its own sound, at the price of a JPEG decode per frame. Set **Convert videos to** (`--video-format`) to `thp` once the port has a THP player, or `both` while it is being written.
+
+## Startup intro bumpers
+
+`gxbake intro` bakes the clips the port plays at boot, before the main menu, and writes the playlist the engine reads:
+
+```sh
+gxbake intro movies/studio.mp4 movies/engine.mov -o staged/mymod
+gxbake intro movies/title.bik -o staged/mymod --append --name title
+gxbake intro -o staged/mymod --list     # the order, and which files each entry has
+gxbake intro -o staged/mymod --off      # no intro: boot straight to the menu
+```
+
+Each clip becomes `media/<name>.gcvid` (RGB565 delta, 320×240 at 15 fps by default) and `media/<name>.gcpcm` (its sound, if it has any), and `media/StartupVids.txt` lists them in play order as `media/<name>.avi`. The `.avi` name is on purpose: the loader in `engine/client/cl_video.c` keeps only `.avi` lines, then plays the `.gcvid` beside the name when no real AVI is there. The engine plays up to 8 clips; when the last one ends the menu opens, and `-nointro` on the command line skips them. A playlist that exists but is empty turns the intro off. Without any playlist the engine falls back to `media/sierra.avi` and `media/valve.avi`.
+
+Names are the file's stem in lower case with spaces and dots turned into `_` (the playlist is split on whitespace); `--name` sets them, once per clip. `--size` takes multiples of 8 up to 320×240, the largest frame the port uploads. `--append` keeps the clips already listed and adds the new ones after them.
+
+In a `gxbake.toml`, an `[[intro]]` rule does the same as part of `gxbake build` and is re-baked only when its clips or settings change:
+
+```toml
+[[intro]]
+inputs = ["movies/studio.mp4", "movies/engine.mov"]   # play order; a glob is sorted by name
+fps = 15
+size = "320x240"
+audio = true
+# names = ["studio", "engine"]
+```
