@@ -51,6 +51,11 @@ Real, freely licensed assets, not synthetic ones: Kenney's CC0 tiles, sound effe
 | Vertex order by first use, panda | **no** | 2,131 cache-line misses | 1,934 | 9 % fewer misses (simulated 2 KiB LRU, 32-byte lines) | lossless; Yaz0 and deflate 0.1–0.4 % smaller |
 | Atlas packing, sorted skyline vs Quake's allocator, 600–3,000 GoldSrc-sized faces | yes | n pages | n pages | 0 % | both already reach the area lower bound |
 | CMPR endpoint refinement, 158 textures | **no** (`--cmpr-refine`) | same size | same size | 0 % | +0.3 dB median, +0.4 mean, up to +2.4 dB |
+| GX display lists (`gxbake dl`), 5 Panda3D models (panda, teapot, jack, frowney, environment), static, against GCsd's 8-byte vertex on the same strips | yes | 91.3 KiB | 50.3 KiB | **45 %** | every triangle and winding kept; positions ≤ 0.125 units (GCsd: ≤ 0.5), teapot ≤ 0.001; texcoords exact |
+| ↳ panda alone (1,798 triangles) | yes | 25.5 KiB | 15.8 KiB | 38 % | 4 B/vertex: 16-bit index into s16.2 positions, direct u8 texcoords shifted per strip |
+| Channel packing (`gxbake chanpack`), Panda3D `envir-rock1` 256²: colour + AO + gloss + height | yes | 224 KiB (CMPR + 3 × I8) | 128 KiB | **43 %** | every channel ≥ its floor (AO exact, gloss 54.8 dB, height 47.5 dB at a 36 dB floor) |
+| ↳ same with AO in the colour map's alpha, as on PC | yes | 224 KiB | 384 KiB | −71 % | CMPR has 1-bit alpha, so the colour map goes RGBA8; the PC trick loses on GX |
+| ↳ `envir-ground` (upscaled 128 → 256, so its colour needs RGB565) | yes | 320 KiB | 224 KiB | 30 % | gloss 50.8 dB, height 40.5 dB |
 
 What the sound numbers mean: Kenney's effects are synthetic square-wave chiptune, the worst case for any 4-bit ADPCM (22.6 dB on `laser4`). Natural recordings code far better, as the music shows (51.6 dB). Against today's fitter, which drops long sounds to 8-bit at 11 kHz to get under the 20 KiB cap, ADPCM at 22 kHz fits every one of the 55 sounds under the cap with twice the bandwidth.
 
@@ -123,6 +128,39 @@ A studio animation stream is a list of chunks, each holding some values and repe
 
 ## The maths behind the newer options
 
+### Channel packing (`chanpack.py`, `gxbake chanpack`)
+
+The PC habit of putting ambient occlusion in the colour map's alpha (one RGBA instead of RGB + grey) is the wrong move on Flipper. The colour map is CMPR at 4 bpp, and CMPR's alpha is one bit, so a graded alpha forces the colour map to RGB5A3 (16 bpp, and the colour drops to 4 bits a channel where alpha is not full) or RGBA8 (32 bpp). CMPR plus a separate I4 is 8 bpp. So `chanpack` does not assume a layout. It tries every way of grouping the single-channel maps (AO, gloss, height, masks) into GX containers and keeps the smallest whose every channel stays above its own PSNR floor:
+
+| Group | Containers tried |
+| --- | --- |
+| 1 channel | I4 (4 bpp), I8 (8), CMPR green (4), RGB565 green (16) |
+| 2 channels | IA4 (8), IA8 (16), CMPR green + red (4), RGB565 (16) |
+| 3 channels | CMPR red/green/blue (4), RGB565 (16) |
+| 4 channels | RGBA8 (32) |
+| colour map | alone as CMPR or RGB565; with one channel in alpha as RGB5A3 or RGBA8; or as CMPR when that channel is the 1-bit alpha-test cut-out |
+
+A cut-out mask in CMPR's alpha is the GX version of the GDC trick and costs nothing; a 1-bit map that is not the cut-out stays out of it, because CMPR blacks out the colour under transparent texels. TEV reads any one component of a texture through a swap table (`GX_SetTevSwapModeTable`), so a channel in green or alpha needs no extra stage. Every channel-to-component order is tried, since green has a bit more than red and blue in both CMPR and RGB565.
+
+Two tricks add precision without bytes:
+
+- **Range remap.** A channel that spans only lo..hi (AO often lives in 0.55..1) is stretched to 0..255 before quantising, and one TEV stage undoes it: `GX_SetTevColorIn(stage, GX_CC_ZERO, GX_CC_C1, GX_CC_TEXC, GX_CC_KONST)` with konstant = lo and C1 = hi − lo. An I4 AO map over 0.6..1 gets 16 levels across that range instead of about 6 (+5 dB or more in the tests).
+- **Flat channels are konstants.** A map that is one value everywhere (all-zero metallic) becomes a TEV konstant and no texture at all.
+
+Errors are measured per channel on the value TEV would produce, the 8-bit konstants included, against the 8-bit source. Mip chains scale every layout by the same 4/3, so the choice is made on the top level. `-o mat.tpl` writes the chosen textures and `mat.json`, which says for every channel which texture, which component, its swap table and its lo/hi.
+
+### GX display lists (`gxdl.py`, `gxbake dl`, `squeeze --only dl`)
+
+The port's display lists use one vertex layout each. The static studio path (`r_gx_studiodl.c`, GCsd) sends a 16-bit position index into s16 positions at frac 0, a direct RGB565 colour and direct s16 texcoords at frac 9: 8 bytes a vertex. Props (GCpr) send direct s16 positions, an octahedral normal byte and s16 texcoords: 11 bytes. `gxdl` picks the layout per model:
+
+- **Each attribute alone**: not sent at all (one value for the whole model: a material colour via `GX_SRC_REG`), direct, `GX_INDEX8` or `GX_INDEX16`, whichever costs the fewest bytes once its array is counted. Arrays are deduplicated after quantising and 32-byte aligned; up to 255 entries take 8-bit indices.
+- **The smallest component type, then the most fractional bits** that keep the error inside a tolerance: positions in model units (default 0.125, a quarter of what GCsd allows today), normals in degrees, texcoords in texels of the bound skin, colours in 8-bit steps. A type that fits always gets its largest frac, so the same bytes buy as much precision as they can: the teapot's positions come out at 1/1024 of a unit.
+- **Recentred positions.** The box centre moves into the model matrix, where it costs nothing. That halves the range, which is one more fractional bit, or s8 instead of s16 for small models, or s16 instead of f32 for a model far from its origin.
+- **Per-strip texcoord shift.** Under `GX_REPEAT`, moving a whole command's texcoords by whole repeats changes nothing on screen, so each strip starts near 0 and often fits u8 (the port's prop baker does the same). `--no-uv-shift` for clamped skins.
+- **Strips, fans and one list.** Strips and fans come from the stripifier; every lone triangle goes into a single `GX_TRIANGLES` command instead of a 3-vertex strip each.
+
+`gxdl.decode` runs a list the way GX does, and `max_errors` matches every decoded triangle and its winding back to the source, so each pack is checked. Against GCsd on the same strips, the five Panda3D models need 45 % fewer bytes with positions 4× more precise. GCsd also sends a colour that its TEV stage (`GX_REPLACE`) never reads; the comparison drops it. [`port/gc_dl.c`](../port/gc_dl.c) parses a `.gxdl`, checks every index against its array, and sets the vertex format up (behind `GC_DL_GX`).
+
 ### Triangle strips and fans (`models._tri_commands`, ships today)
 
 GoldSrc triangle commands cost 2 bytes plus 8 per vertex, so the number to minimise is vertex references per triangle (3.0 for lone triangles, approaching 1.0 for long runs). The old greedy stripper started anywhere and only made strips. The new one is the SGI/STRIPE heuristic: start at a triangle with the fewest free neighbours (the edge of the remaining mesh, so it does not strand islands), try all three rotations as both a strip and a fan, and keep whichever covers most triangles. Fans matter on caps, poles and eyes, where one vertex is shared by a ring of triangles: a fan of n triangles is n + 2 references, where strips through the same ring break into pieces. On the panda this goes to 1.37 references per triangle with 79 fans among 336 commands, 12 % fewer triangle-command bytes. Every model GxBake builds gets it; the engine reads negative counts as fans already.
@@ -190,4 +228,5 @@ Any explicit option (`--min-db`, `--skin-db`, `--anim-tol`, `--anim-fit`) overri
 - **Shared TLUTs across a map's NPCs**, by quantising the union to 256 colours when it is larger. Within one model, the lossless case is done.
 - **Vertex cache order** (Forsyth/Tipsify) for indexed display lists, if the port moves studio meshes to `GX_INDEX16` display lists. Today's software transform path gets first-use order instead (above).
 - **Bit-packed BSP/collision**: plane indices and node children in the narrowest integer that holds them, plane sharing between brushes.
-- **GX index formats**: `GX_INDEX8` vertex indices in display lists when a mesh has under 256 vertices.
+- **Index8 for big meshes**: split a model's position array into windows of up to 255 vertices and re-point `GX_SetArray` between windows, so meshes over 255 vertices can use 8-bit indices too. `gxdl` already picks index8 when a whole array fits.
+- **Per-vertex AO in the colour channel**: GCsd already sends a colour per vertex; baking AO into it (with `GX_MODULATE` instead of `GX_REPLACE`) would darken creases for no extra bytes.

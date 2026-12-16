@@ -29,6 +29,10 @@ s16 vertices            port   studio positions as s16 and normals as s8,
 u8 texture coords       port   strip/fan commands whose S/T all fit 0..255
                                sent as u8 in a second GX vertex format
                                (lossless: same step; from Lost Coast props)
+GX display lists        port   static studio display lists with each attribute
+                               const, direct, index8 or index16 and the
+                               smallest type/frac within tolerance (.gxdl),
+                               against the port's 8-byte GCsd vertex
 CMPR lightmaps          port   static lightmap pages as CMPR, not RGB565 (4x)
 Yaz0 on disc            port   LZ the files the port reads whole
 =====================  =====  ================================================
@@ -78,6 +82,7 @@ TECHNIQUES = {
 	"lightmaps": "CMPR lightmaps (estimate)",
 	"yaz0": "Yaz0 (.yaz0)",
 	"dedup": "duplicate textures across files (exact and perceptual hash)",
+	"dl": "GX display lists: per-attribute const/direct/index, smallest type and frac (.gxdl)",
 }
 
 
@@ -98,6 +103,7 @@ class SqueezeOptions:
 	adpcm_preview_s: float = 20.0	# seconds of long streams to encode for the SNR figure
 	yaz0_sample: int = 512 * KiB	# compress this much of a big file and extrapolate
 	yaz0: bool = True
+	dl_pos_tol: float = 0.125	# display lists: position error in model units (GCsd today: 0.5)
 	techniques: set[str] = field(default_factory=lambda: set(TECHNIQUES))
 
 	def on(self, key: str) -> bool:
@@ -445,6 +451,10 @@ def analyse_file(path: Path, rel: str, opt: SqueezeOptions) -> list[Saving]:
 			if tv:
 				out.append(Saving("u8 texture coords", False, "MEM1 studio arena", rel, tv * 4, tv * 4 - fit * 2,
 					"lossless", f"{fit} of {tv} strip vertices fit u8"))
+		if not is_tex and opt.on("dl"):
+			row = _dl_saving(path, rel, data, opt)
+			if row:
+				out.append(row)
 		skins = studio_skins(data, min_db=opt.skin_db, viewmodel=Path(rel).name.lower().startswith("v_")) \
 			if opt.on("skins") else []
 		if skins:
@@ -497,6 +507,42 @@ def analyse_file(path: Path, rel: str, opt: SqueezeOptions) -> list[Saving]:
 		out.append(Saving("deflate on disc", False, "disc + ARAM cache", rel, len(data),
 			len(zlib.compress(data, 9)) - 6, "lossless", "LZ + Huffman; needs an inflater in the port"))
 	return out
+
+
+def _dl_texture_source(path: Path, data: bytes) -> bytes:
+	"""The model itself, or its <name>t.mdl when the textures live there (gc_studio)."""
+	if struct.unpack_from("<i", data, 180)[0] > 0:
+		return data
+	side = path.with_name(path.stem + "t" + path.suffix)
+	return side.read_bytes() if side.is_file() else data
+
+
+def dl_pack(path: Path, data: bytes, opt: SqueezeOptions):
+	"""(model, packed) for a studio model's static display list, or None."""
+	from . import gxdl
+
+	try:
+		model = gxdl.studio_dl_model(data, skins_from=_dl_texture_source(path, data))
+	except (ValueError, struct.error, IndexError):
+		return None
+	if not model.batches or not len(model.positions):
+		return None
+	return model, gxdl.pack(model, gxdl.DLOptions(pos_tol=opt.dl_pos_tol))
+
+
+def _dl_saving(path: Path, rel: str, data: bytes, opt: SqueezeOptions) -> Saving | None:
+	from . import gxdl
+
+	got = dl_pack(path, data, opt)
+	if got is None:
+		return None
+	model, packed = got
+	before = gxdl.gcsd_bytes(model)
+	err = gxdl.max_errors(model, packed)
+	return Saving("GX display lists", False, "ARAM studio DL pack + MEM1 bounce", rel, before, packed.total,
+		f"positions ≤{err['pos']:.3g} units (GCsd: ≤0.5), texcoords ≤{err['tex']:.3g} texel",
+		f"{packed.vertex_bytes} B/vertex vs GCsd 8: {packed.describe()}; GCsd's CLR0 is dropped "
+		"(its TEV stage is GX_REPLACE, which never reads it)")
 
 
 def split_cmpr(data: bytes, inverse: bool = False) -> bytes:
@@ -627,6 +673,10 @@ def apply(root: Path, out: Path, opt: SqueezeOptions | None = None, emit: bool =
 			skins = studio_skins(data, min_db=opt.skin_db, viewmodel=Path(rel).name.lower().startswith("v_"))
 			if skins:
 				extra[str(Path(rel).with_suffix(".gsk"))] = write_skin_pack(skins)
+		if ext == ".mdl" and data[:4] == b"IDST" and opt.on("dl") and struct.unpack_from("<i", data, 204)[0] > 0:
+			got = dl_pack(path, data, opt)
+			if got is not None:
+				extra[str(Path(rel).with_suffix(".gxdl"))] = got[1].blob
 		if ext == ".mdl" and data[:4] == b"IDST" and opt.on("verts") and struct.unpack_from("<i", data, 204)[0] > 0:
 			from .vertpack import write_vertex_pack
 

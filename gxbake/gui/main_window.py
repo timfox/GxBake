@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QThreadPool, Qt, QTimer, QUrl
@@ -526,6 +527,12 @@ class MainWindow(QMainWindow):
 		self.a_lumps = act("Extract Lumps", self.extract_lumps, None,
 			"Write the selected maps' and baked map files' lumps, entities, sorted references, "
 			".gcmeta, materials and lightmap pages to <output>/lumps/")
+		self.a_dl = act("Display Lists", self.build_display_lists, None,
+			"Write the selected studio models as .gxdl display lists to <output>/gc_dl/: each vertex attribute "
+			"const, direct or indexed, in the smallest type and fixed-point shift within tolerance")
+		self.a_chanpack = act("Pack Channels…", self.pack_channels, None,
+			"Pick a folder of PBR maps (rock_albedo, rock_ao, rock_rough, ORM …): each material's colour, AO, "
+			"gloss, height and masks go into the fewest GX texture bytes, written to <output>/chanpack/")
 		tb.addSeparator()
 		tb.addWidget(QLabel(" Output: "))
 		self.out_edit = QLineEdit(self.qsettings.value("output_dir", str(Path.home() / "gxbake-out")))
@@ -897,6 +904,55 @@ class MainWindow(QMainWindow):
 				continue
 			self.log(f"Extracted {len(written)} files from {a.name} to {dest}")
 
+	def build_display_lists(self):
+		from ..core import gxdl, squeeze
+
+		assets = [a for a in self._selected_assets() if a.kind == Kind.MDL]
+		if not assets:
+			QMessageBox.information(self, "GxBake", "Select one or more studio models (.mdl).")
+			return
+		out = Path(self.out_edit.text()).expanduser() / "gc_dl"
+		out.mkdir(parents=True, exist_ok=True)
+		for a in assets:
+			data = a.path.read_bytes()
+			try:
+				model = gxdl.studio_dl_model(data, skins_from=squeeze._dl_texture_source(a.path, data))
+				packed = gxdl.pack(model)
+				err = gxdl.max_errors(model, packed)
+			except (OSError, ValueError, struct.error, IndexError) as exc:
+				self.log(f"Display list of {a.name} failed: {exc}")
+				continue
+			(out / f"{a.path.stem}.gxdl").write_bytes(packed.blob)
+			before = gxdl.gcsd_bytes(model)
+			self.log(f"{a.name}: {err['triangles']} triangles, {packed.total:,} B (GCsd {before:,} B), "
+				f"{packed.vertex_bytes} B/vertex: {packed.describe()}; positions within {err['pos']:.3g}")
+
+	def pack_channels(self, folder: str | None = None):
+		from ..core import chanpack, pbr
+
+		if not folder:
+			folder = QFileDialog.getExistingDirectory(self, "Folder of PBR maps", self.qsettings.value("last_dir", ""))
+		if not folder:
+			return
+		sets = pbr.find_sets([Path(folder)])
+		if not sets:
+			self.log(f"No material sets in {folder} (maps are grouped by name: rock_albedo, rock_ao, rock_rough …)")
+			return
+		out = Path(self.out_edit.text()).expanduser() / "chanpack"
+		out.mkdir(parents=True, exist_ok=True)
+		for name, chans in sets.items():
+			try:
+				base, maps = chanpack.from_set(chans)
+				if not maps:
+					continue
+				res = chanpack.pack(maps, base, name=name[:24])
+			except (OSError, ValueError) as exc:
+				self.log(f"{name}: {exc}")
+				continue
+			(out / f"{name}.tpl").write_bytes(chanpack.to_tpl(res))
+			(out / f"{name}.json").write_text(chanpack.manifest_json(res))
+			self.log(f"{name}: {res.best.describe()}, {res.best.bytes:,} B (separate maps {res.separate.bytes:,} B)")
+
 	def convert_video(self):
 		if self.busy:
 			return
@@ -1019,3 +1075,5 @@ class MainWindow(QMainWindow):
 		self.a_convert_sel.setEnabled(sel and not self.busy)
 		self.a_convert_all.setEnabled(has and not self.busy)
 		self.a_lumps.setEnabled(sel and not self.busy)
+		self.a_dl.setEnabled(sel and not self.busy)
+		self.a_chanpack.setEnabled(not self.busy)
