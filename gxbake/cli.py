@@ -2273,7 +2273,9 @@ def build_parser() -> argparse.ArgumentParser:
 	sk = sub.add_parser("sky", help="turn a panorama, cubemap cross/strip, photo or six faces into the port's sky sides")
 	sk.add_argument("inputs", nargs="+",
 		help="one image (equirectangular panorama, .hdr, 4:3/3:4 cross, 6:1 strip or a photo), "
-		"six face images, or a folder holding them")
+		"six face images, a folder holding them, or a procedural sky: @day, @morning, @sunset, @dusk, @night, "
+		"@overcast, @storm, @alien, with key=value after a colon (@sunset:sun=5,clouds=0.6,seed=2; "
+		"keys: sun azimuth clouds cloud_scale cloud_height haze stars moon moon_el moon_az zenith horizon ground seed)")
 	sk.add_argument("-o", "--output", required=True, help="staged gamedir; sides go to media/sky_<name><side>.cmp")
 	sk.add_argument("--name", help="sky name (worldspawn \"skyname\"); default from the file name")
 	sk.add_argument("--layout", choices=skybox.LAYOUTS, default="auto", help="how to read the input; auto guesses from its shape")

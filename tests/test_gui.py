@@ -221,3 +221,28 @@ def test_display_lists_and_channel_packing_actions(tmp_path):
 	w.pack_channels(str(mats))
 	assert (tmp_path / "out/chanpack/rock.tpl").is_file(), w.log_view.toPlainText()
 	w.close()
+
+
+def test_generate_sky(tmp_path):
+	from gxbake.gui.main_window import MainWindow
+
+	app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+	w = MainWindow()
+	w.qsettings.clear()
+	w.out_edit.setText(str(tmp_path / "out"))
+	gp = w.generate_panel
+	gp.kind.setCurrentIndex(gp.kind.findData("sky"))
+	gp.s_preset.setCurrentText("sunset")
+	gp.s_name.setText("eve")
+	end = time.time() + 30
+	gp.preview()
+	while time.time() < end and not (w.preview_title.text().startswith("sky:") and gp.status.text() == ""):
+		app.processEvents()
+		time.sleep(0.01)
+	assert w.preview_title.text() == "sky: eve (procedural)", gp.status.text()
+	gp.make()
+	while time.time() < end and not gp.status.text().startswith("wrote"):
+		app.processEvents()
+		time.sleep(0.01)
+	assert (tmp_path / "out/media/sky_eveft.cmp").is_file(), gp.status.text()
+	w.close()

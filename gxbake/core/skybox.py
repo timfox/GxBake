@@ -422,6 +422,10 @@ def split_strip(rgb: "np.ndarray", order=VIEW_ORDER) -> dict[str, "np.ndarray"]:
 def open_source(paths: list[Path], opts: SkyOptions | None = None, name: str | None = None) -> SkySource:
 	"""Read one panorama/cross/strip/photo, or six face files, as a SkySource."""
 	opts = opts or SkyOptions()
+	if len(paths) == 1 and str(paths[0]).startswith("@"):	# a procedural sky: @sunset, @night:moon=0.5
+		from . import procsky
+
+		return procsky.source(str(paths[0]), name)
 	paths = [Path(p) for p in paths]
 	basis = view_basis(opts.yaw)
 	layout = opts.layout

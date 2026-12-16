@@ -20,10 +20,10 @@ from PySide6.QtWidgets import (
 	QWidget,
 )
 
-from ..core import flare, imposter, kit
+from ..core import flare, imposter, kit, procsky
 from .widgets import Task
 
-KIND_LABELS = {"kit": "Starter asset", "flare": "Lens flare", "imposter": "Imposter"}
+KIND_LABELS = {"kit": "Starter asset", "flare": "Lens flare", "imposter": "Imposter", "sky": "Sky"}
 
 
 class GeneratePanel(QWidget):
@@ -114,6 +114,22 @@ class GeneratePanel(QWidget):
 		f.addRow(self.i_normals)
 		self.stack.addWidget(w)
 
+		# sky
+		w = QWidget()
+		f = QFormLayout(w)
+		self.s_preset = QComboBox()
+		self.s_preset.addItems(list(procsky.PRESETS))
+		f.addRow("Time of day:", self.s_preset)
+		self.s_params = QLineEdit()
+		self.s_params.setPlaceholderText("e.g. sun=6,clouds=0.6,moon=0.5")
+		self.s_params.setToolTip("sun azimuth clouds cloud_scale cloud_height haze stars moon moon_el moon_az "
+			"zenith horizon ground (RRGGBB)")
+		f.addRow("Parameters:", self.s_params)
+		self.s_name = QLineEdit()
+		self.s_name.setPlaceholderText("sky name (worldspawn skyname); default: the preset")
+		f.addRow("Name:", self.s_name)
+		self.stack.addWidget(w)
+
 		common = QFormLayout()
 		self.seed = QSpinBox()
 		self.seed.setRange(0, 1_000_000)
@@ -182,6 +198,13 @@ class GeneratePanel(QWidget):
 			if self.f_spr.isChecked():
 				opts["spr"] = True
 			return kind, [self.f_preset.currentText().strip()], opts
+		if kind == "sky":
+			p = self.s_params.text().strip()
+			p = ",".join(x for x in (p, f"seed={self.seed.value()}" if self.seed.value() else "") if x)
+			if self.s_name.text().strip():
+				opts["name"] = self.s_name.text().strip()
+			opts.pop("seed")
+			return kind, [f"@{self.s_preset.currentText()}" + (f":{p}" if p else "")], opts
 		opts.update(layout=self.i_layout.currentText(), yaws=self.i_yaws.value(), pitches=self.i_pitches.text(),
 			grid=self.i_grid.value(), frame=int(self.i_frame.currentText()), mipmaps=False)
 		if self.i_normals.isChecked():
@@ -226,7 +249,8 @@ class GeneratePanel(QWidget):
 		from ..core import procrules
 
 		kind, specs, opts = self.spec()
-		out = Path(self.host.output_dir()) / "procedural" / kind
+		# skies go where the port reads them (media/sky_*.cmp under the staged output)
+		out = Path(self.host.output_dir()) if kind == "sky" else Path(self.host.output_dir()) / "procedural" / kind
 		limit = bud.parse_size(self.budget.text()) if self.budget.text().strip() else 0
 		self.status.setText("generating…")
 
