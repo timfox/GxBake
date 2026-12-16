@@ -955,6 +955,13 @@ class MainWindow(QMainWindow):
 			self.written[w.rel] = w.size
 		total = sum(w.size for w in written)
 		self.log(f"--- wrote {len(written)} file(s), {audit.human_bytes(total)} → {out}")
+		from ..core import byteorder
+
+		found = [byteorder.check_file(out / w.rel, w.rel) for w in written if (out / w.rel).is_file()]
+		big = sum(f.ok and f.order == byteorder.BIG for f in found)
+		self.log(f"--- byte order: {big} GameCube file(s) big-endian, "
+			f"{sum(f.order not in (byteorder.BIG, 'unchecked') for f in found)} little-endian by spec or port reader"
+			+ "".join(f"\n    {e}" for e in byteorder.errors(found)))
 		self.statusBar().showMessage(f"Wrote {len(written)} files to {out}", 8000)
 
 	def _convert_finished(self):

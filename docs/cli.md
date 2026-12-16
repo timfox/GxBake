@@ -22,6 +22,7 @@ build or CI job.
 | [`ff7`](#gxbake-ff7) | look inside Final Fantasy VII field and battle models (.hrc, .p, .a, .tex, <base>aa) |
 | [`ffxi`](#gxbake-ffxi) | look inside Final Fantasy XI DATs, sounds and file tables |
 | [`validate`](#gxbake-validate) | check a staged gamedir like the disc builder does |
+| [`endian`](#gxbake-endian) | check that GameCube-native files are big-endian (and the little-endian ones are by spec) |
 | [`budget`](#gxbake-budget) | per-map memory report against the GameCube port's windows |
 | [`fit`](#gxbake-fit) | trim a .gct's top mips until it fits the world texture budget |
 | [`sfx`](#gxbake-sfx) | shrink WAVs under the port's per-file sound cap (20 KiB gameplay, 48 KiB menu) |
@@ -224,6 +225,20 @@ gxbake validate path
 | Argument | Default | Description |
 | --- | --- | --- |
 | `path` |  | staged gamedir |
+
+## `gxbake endian`
+
+Check that GameCube-native files are big-endian (and the little-endian ones are by spec).
+
+```
+gxbake endian paths [paths ...] [--all] [--json]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `paths` … |  | files or staged folders |
+| `--all` |  | list every checked file, not only the byte-swapped ones |
+| `--json` |  |  |
 
 ## `gxbake budget`
 

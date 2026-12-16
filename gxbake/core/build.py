@@ -81,7 +81,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import autotex, gct, tpl
+from . import autotex, byteorder, gct, tpl
 from .budget import parse_size
 
 STATE_FILE = ".gxbake-build.json"
@@ -556,7 +556,9 @@ def run_units(units: list[Unit], budget: int = 0, workers: int = 1) -> GroupResu
 	results = []
 	for u in units:
 		placed = [next(it) for _ in u.jobs]
-		results.append(UnitResult(u, placed, u.write(placed)))
+		written = u.write(placed)
+		byteorder.enforce([w.path for w in written])	# GameCube files are big-endian
+		results.append(UnitResult(u, placed, written))
 	return GroupResult(budget, rep.total, rep.fits, results)
 
 

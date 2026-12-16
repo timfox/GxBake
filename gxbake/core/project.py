@@ -17,7 +17,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import audit, budget, ff7, ffxi, gct, goldsrc, images, media, models, panda, particles, quake, rose, runescape, skybox, sprite, studio, studio_slim, thp
+from . import audit, budget, byteorder, ff7, ffxi, gct, goldsrc, images, media, models, panda, particles, quake, rose, runescape, skybox, sprite, studio, studio_slim, thp
 from .cmpr import cmpr_decode
 
 Log = Callable[[str], None]
@@ -916,6 +916,9 @@ class Project:
 		pack_assets: list[Asset] = []
 
 		def emit(asset: Asset, rel: str, data: bytes) -> None:
+			found = byteorder.check_bytes(rel, data)	# GameCube files are big-endian: refuse a swapped one
+			if not found.ok:
+				raise byteorder.ByteOrderError(str(found))
 			dest = out_dir / rel
 			dest.parent.mkdir(parents=True, exist_ok=True)
 			dest.write_bytes(data)
@@ -927,6 +930,10 @@ class Project:
 		def emit_file(asset: Asset, rel: str) -> None:
 			dest = out_dir / rel
 			if dest.is_file():
+				found = byteorder.check_file(dest, rel)
+				if not found.ok:
+					dest.unlink()
+					raise byteorder.ByteOrderError(str(found))
 				of = OutputFile(rel, dest.stat().st_size)
 				asset.outputs.append(of)
 				written.append(of)
@@ -1091,6 +1098,9 @@ class Project:
 		if pack:
 			rel = f"media/{s.pack_name or 'textures'}.gct"
 			data = gct.write_gct(pack)
+			found = byteorder.check_bytes(rel, data)
+			if not found.ok:
+				raise byteorder.ByteOrderError(str(found))
 			dest = out_dir / rel
 			dest.parent.mkdir(parents=True, exist_ok=True)
 			dest.write_bytes(data)

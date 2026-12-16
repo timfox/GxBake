@@ -3,6 +3,7 @@
 	gxbake convert <files or folders...> -o OUT [options]
 	gxbake inspect <file>
 	gxbake validate <staged gamedir>
+	gxbake endian <files or folders...> [--all] [--json]
 	gxbake budget <staged gamedir> [--map NAME] [--json]
 	gxbake fit <pack.gct> [-o OUT] [--pool 448K]
 	gxbake disc <staged gamedir> [--json]
@@ -344,6 +345,23 @@ def _validate(args) -> int:
 		print(e)
 	print(f"{len(errors)} issue(s)")
 	return 1 if errors else 0
+
+
+def _endian(args) -> int:
+	from .core import byteorder
+
+	found = [f for p in args.paths for f in byteorder.check_tree(Path(p))]
+	if args.json:
+		print(json.dumps([vars(f) for f in found], indent=2))
+	else:
+		for f in found:
+			if args.all or not f.ok:
+				print(f)
+		bad = sum(not f.ok for f in found)
+		big = sum(f.ok and f.order == byteorder.BIG for f in found)
+		print(f"{len(found)} file(s): {big} big-endian, {len(found) - big - bad} little-endian by spec or port reader, "
+			f"{bad} byte-swapped")
+	return 1 if any(not f.ok for f in found) else 0
 
 
 def _budgets(args) -> budget.Budgets:
@@ -1602,6 +1620,12 @@ def build_parser() -> argparse.ArgumentParser:
 	v = sub.add_parser("validate", help="check a staged gamedir like the disc builder does")
 	v.add_argument("path", help="staged gamedir")
 	v.set_defaults(fn=_validate)
+
+	en = sub.add_parser("endian", help="check that GameCube-native files are big-endian (and the little-endian ones are by spec)")
+	en.add_argument("paths", nargs="+", help="files or staged folders")
+	en.add_argument("--all", action="store_true", help="list every checked file, not only the byte-swapped ones")
+	en.add_argument("--json", action="store_true")
+	en.set_defaults(fn=_endian)
 
 	bd = sub.add_parser("budget", help="per-map memory report against the GameCube port's windows")
 	bd.add_argument("path", help="staged gamedir (the output of convert)")

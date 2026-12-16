@@ -78,6 +78,9 @@ def validate_staged_tree(data_path: Path) -> list[str]:
 			rel_path = f"{rel_root}/{filename}" if rel_root else filename
 			for w in file_warnings(Path(root) / filename, rel_path):
 				errors.append(f"{rel_path}: {w}")
+	from . import byteorder	# GameCube-native files must be big-endian
+
+	errors += byteorder.errors(byteorder.check_tree(data_path))
 	return errors
 
 

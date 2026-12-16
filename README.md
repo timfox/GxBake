@@ -287,6 +287,7 @@ gxbake            # opens the app
 gxbake convert path/to/valve -o out --cache ~/.cache/gxbake
 gxbake inspect path/to/file.gct
 gxbake validate staged/valve   # same checks as the disc builder
+gxbake endian staged/valve     # GameCube files big-endian? (see docs/byte-order.md)
 gxbake budget staged/valve     # per-map memory report
 gxbake extract hl2_misc_dir.vpk -o unpacked --match 'models/*' --match 'materials/*'
 gxbake pack list staged/valve/media/wt_c1a0.gct --sort size
@@ -309,7 +310,7 @@ pip install -e ".[dev]"
 pyinstaller packaging/gxbake.spec    # → dist/GxBake (GxBake.exe on Windows, GxBake.app on macOS)
 ```
 
-The executable opens the app when run with no arguments or with file paths. With a subcommand (`convert`, `inspect`, `validate`, `budget`, `fit`, `sfx`, `disc`, `slim`, `pack`, `sky`, `extract`, `vbf`, `formats`, `decode`) it runs as the CLI. The `build` GitHub workflow runs the tests and builds the executable for Linux, Windows and macOS on every push.
+The executable opens the app when run with no arguments or with file paths. With a subcommand (`convert`, `inspect`, `validate`, `endian`, `budget`, `fit`, `sfx`, `disc`, `slim`, `pack`, `sky`, `extract`, `vbf`, `formats`, `decode`) it runs as the CLI. The `build` GitHub workflow runs the tests and builds the executable for Linux, Windows and macOS on every push.
 
 ## Layout
 
