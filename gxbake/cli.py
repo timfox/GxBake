@@ -1389,6 +1389,87 @@ def _hdr(args) -> int:
 		auto_exposure=not args.no_auto_exposure))
 
 
+def _need_output(args) -> int:
+	if not args.output:
+		print("error: -o/--output is required", file=sys.stderr)
+		return 1
+	return 0
+
+
+def _kit(args) -> int:
+	from .core import kit
+
+	if args.list:
+		rows = kit.listing()
+		if args.json:
+			print(json.dumps({"assets": rows, "bundles": kit.BUNDLES}, indent=1))
+			return 0
+		group = None
+		for r in rows:
+			if r["group"] != group:
+				group = r["group"]
+				print(f"[{group}]")
+			print(f"  {r['name']:13} {r['blend']:8} {r['wrap']:6} {r['size']:4}px  {r['help']}")
+			for k, v in r["params"].items():
+				print(f"      {k}: {v}")
+		print("bundles: " + ", ".join(f"@{k}" for k in kit.BUNDLES))
+		return 0
+	if _need_output(args):
+		return 1
+	if not args.assets:
+		print("name some assets (or @basic, all); gxbake kit --list shows them", file=sys.stderr)
+		return 1
+	args.inputs = args.assets
+	opts = _rule_opts(args, name=args.name, seed=args.seed, size=args.size, colour=args.colour,
+		spr=args.spr or None, png=args.png or None)
+	if args.max_edge is None:
+		opts.pop("max_edge")
+	if not args.no_mipmaps:	# flipbook sheets default to no mips, single images to mips
+		opts.pop("mipmaps")
+	return _run_rules(args, "kit", opts)
+
+
+def _flare(args) -> int:
+	from .core import flare
+
+	if args.list:
+		for name in flare.PRESETS:
+			f = flare.preset(name, args.aperture, args.seed)
+			print(f"  {name:11} {len(f.elements):2} elements  shapes: {', '.join(s.key for s in f.shapes)}")
+		print("  random:SEED  a different seeded flare for every SEED")
+		print("  FILE.json / FILE.toml: your own (gxbake flare --example prints one)")
+		return 0
+	if args.example:
+		print(json.dumps(flare.to_dict(flare.preset("subtle")), indent=1))
+		return 0
+	if _need_output(args):
+		return 1
+	if not args.flares:
+		print("name a preset (sun, lamp, anamorphic, scifi, subtle, random:SEED) or a definition file", file=sys.stderr)
+		return 1
+	args.inputs = args.flares
+	opts = _rule_opts(args, aperture=args.aperture, seed=args.seed, fade_edge=args.fade_edge, base_size=args.base_size,
+		spr=args.spr or None, png=args.png or None)
+	if args.max_edge is None:
+		opts.pop("max_edge")
+	if not args.no_mipmaps:
+		opts.pop("mipmaps")
+	return _run_rules(args, "flare", opts)
+
+
+def _imposter(args) -> int:
+	if _need_output(args):
+		return 1
+	args.inputs = args.models
+	opts = _rule_opts(args, layout=args.layout, yaws=args.yaws, pitches=args.pitches, grid=args.grid, frame=args.frame,
+		alpha=args.alpha, normals=args.normals or None, shade=args.shade, scale=args.scale, supersample=args.supersample,
+		gutter=args.gutter, spr=args.spr or None, png=args.png or None)
+	if args.max_edge is None:
+		opts.pop("max_edge")
+	opts["mipmaps"] = bool(args.want_mips and not args.no_mipmaps)
+	return _run_rules(args, "imposter", opts)
+
+
 def _build(args) -> int:
 	from .core import build
 
@@ -1621,10 +1702,10 @@ def _add_camera_parser(sub) -> None:
 	c.set_defaults(fn=_camera)
 
 
-def _add_auto_opts(p, max_edge: int = 256, min_db: float = 38.0) -> None:
+def _add_auto_opts(p, max_edge: int = 256, min_db: float = 38.0, out_required: bool = True) -> None:
 	from .core import autotex
 
-	p.add_argument("-o", "--output", required=True, help="folder to write into")
+	p.add_argument("-o", "--output", required=out_required, help="folder to write into")
 	p.add_argument("--min-db", type=float, default=min_db,
 		help="quality floor: the smallest format whose PSNR against the source stays above this wins")
 	p.add_argument("--max-edge", type=int, default=max_edge, help="largest texture side")
@@ -1785,6 +1866,56 @@ def _add_auto_parsers(sub) -> None:
 	h.add_argument("--roughness", type=float, default=0.0, help="sphere mode: blur, 0 (mirror) to 1 (very rough)")
 	h.add_argument("--layout", choices=skybox.LAYOUTS, default="auto", help="sphere mode: how to read the source")
 	h.set_defaults(fn=_hdr)
+
+	k = sub.add_parser("kit", help="procedural starter assets (glows, smoke, fire, snowflakes, stars, decals, noise, "
+		"ramps, fractals…) as GX textures + C header")
+	k.add_argument("assets", nargs="*", help="asset specs: glow, snowflake:style=lace,variants=4, @weather, all")
+	_add_auto_opts(k, out_required=False)
+	k.set_defaults(max_edge=None)
+	k.add_argument("--list", action="store_true", help="show every asset, its parameters and the bundles")
+	k.add_argument("--name", default="kit", help="output stem: NAME.tpl, NAME.h, NAME.kit.json")
+	k.add_argument("--seed", type=int, default=0, help="seed for every asset (an asset's own seed=N wins)")
+	k.add_argument("--size", type=int, default=0, help="frame size for every asset (default: each asset's own)")
+	k.add_argument("--colour", "--color", dest="colour", help="tint baked into every tintable asset (RRGGBB)")
+	k.add_argument("--spr", action="store_true", help="also write a GoldSrc sprite per asset")
+	k.add_argument("--png", action="store_true", help="also write each sheet as PNG (for other engines)")
+	k.set_defaults(fn=_kit)
+
+	fl = sub.add_parser("flare", help="procedural lens flares: element textures + .gcflare layout (port/gc_flare.c)")
+	fl.add_argument("flares", nargs="*", help="presets (sun, lamp, anamorphic, scifi, subtle, random:SEED) or .json/.toml")
+	_add_auto_opts(fl, out_required=False)
+	fl.set_defaults(max_edge=None)
+	fl.add_argument("--list", action="store_true", help="show the presets")
+	fl.add_argument("--example", action="store_true", help="print a definition file to start your own from")
+	fl.add_argument("--aperture", type=int, default=6, help="ghost polygon sides (aperture blades)")
+	fl.add_argument("--seed", type=int, default=0, help="seed for star bursts and random flares")
+	fl.add_argument("--fade-edge", type=float, help="fraction of the way to the screen edge over which the flare fades")
+	fl.add_argument("--base-size", type=float, help="fraction of the screen height a scale-1 element covers")
+	fl.add_argument("--spr", action="store_true", help="also write each shape as an additive GoldSrc sprite")
+	fl.add_argument("--png", action="store_true", help="also write each shape as PNG")
+	fl.set_defaults(fn=_flare)
+
+	im = sub.add_parser("imposter", help="bake models to imposter atlases (ring or octahedral) + .gcimp (port/gc_imposter.c)")
+	im.add_argument("models", nargs="+", help="model files, folders or globs, or procedural tree[:SEED] / rock[:SEED]")
+	_add_auto_opts(im, min_db=34.0)
+	im.set_defaults(max_edge=None)
+	im.add_argument("--layout", choices=("ring", "octa"), default="ring",
+		help="ring: upright views around Z; octa: hemi-octahedral grid over the upper hemisphere")
+	im.add_argument("--yaws", type=int, default=8, help="ring: views around")
+	im.add_argument("--pitches", default="0", help="ring: comma list of elevations in degrees (e.g. 0,30)")
+	im.add_argument("--grid", type=int, default=8, help="octa: views per side")
+	im.add_argument("--frame", type=int, help="frame size in texels, a power of two (default 64 ring, 32 octa)")
+	im.add_argument("--alpha", choices=("cutout", "soft"), default="cutout", help="cutout: 1-bit edges (CMPR-friendly)")
+	im.add_argument("--normals", action="store_true", help="also bake a view-space normal atlas")
+	im.add_argument("--shade", type=float, default=0.4, help="baked top-light shading, 0 (flat albedo) to 1")
+	im.add_argument("--scale", type=float, default=1.0, help="model units to GoldSrc units (OBJ and Assimp models)")
+	im.add_argument("--supersample", type=int, default=3, help="samples per texel side")
+	im.add_argument("--gutter", type=int, default=2, help="texels kept empty around each frame")
+	im.add_argument("--mipmaps", dest="want_mips", action="store_true",
+		help="build mip levels (off by default: frames share one atlas)")
+	im.add_argument("--spr", action="store_true", help="also write the first ring as an upright GoldSrc sprite")
+	im.add_argument("--png", action="store_true", help="also write the atlas as PNG")
+	im.set_defaults(fn=_imposter)
 
 	b = sub.add_parser("build", help="run a gxbake.toml/.json manifest: batch conversions under budgets, incremental")
 	b.add_argument("manifest", nargs="?", help="manifest file or folder holding gxbake.toml (default: here)")

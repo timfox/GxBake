@@ -8,6 +8,7 @@ Copy both files into `engine/platform/gamecube/`, add `gc_pack.c` to the GameCub
 
 `gc_lmap.h` / `gc_lmap.c` read the `.gclm` face table that `gxbake gi` writes next to a map's radiosity lightmap pages (`<map>_lm.tpl`), and map a vertex's lightmap coordinates into a page. See [Radiosity lightmap atlas](#radiosity-lightmap-atlas-gclm) below.
 
+`gc_flare.h` / `gc_flare.c` and `gc_imposter.h` / `gc_imposter.c` read the lens flares and imposters that `gxbake flare` and `gxbake imposter` write. See [Lens flares and imposters](#lens-flares-gcflare-and-imposters-gcimp) below.
 `gc_dl.h` / `gc_dl.c` read `.gxdl` display-list packs from `gxbake dl` (see [Display lists](#display-lists-gxdl) below).
 
 `gc_mat.h` / `gc_mat.c` read the TPL textures that `gxbake auto`, `gxbake pbr` and `gxbake hdr` write, and the small `.gxm` material file next to them, and (behind `GC_MAT_GX`) set GX up to draw each preset. See [Materials and TPL textures](#materials-and-tpl-textures-tpl-gxm) below.
@@ -129,3 +130,12 @@ There is no hook yet, and none of this has been checked against the port's sourc
 2. A console command, or a game event, starts a clip by name (`gc_cam_find`) and records the start time.
 3. Each frame, after the client DLL has filled in the view (`V_CalcRefdef` → the engine's refdef set-up in `cl_view.c` in upstream Xash3D), call `gc_cam_sample` and overwrite `vieworg`, `viewangles` (`gc_cam_angles`) and `fov_x` (`gc_cam_fov_x(pose.fov_y, 4.0f / 3.0f)` keeps HL's 4:3 convention). Stop when the time passes `clip.duration`, unless the clip loops.
 4. The engine keeps its own near and far. To honour the clip's `near_z` / `far_z` too, build the projection with `gc_cam_proj_mtx` where the GX renderer loads its own.
+
+### Lens flares (`.gcflare`) and imposters (`.gcimp`)
+
+`gc_flare.c` places a flare's elements for a light's screen position and visibility (`gc_flare_layout`), and behind `GC_FLARE_GX` draws them as additive quads (`gc_flare_draw`). `gc_imposter.c` picks an imposter's frame for a view direction (`gc_imp_pick`, with a cross-fade weight), gives its UV rectangle (`gc_imp_uv`) and the world-space quad (`gc_imp_corners`); `gc_imp_draw` is behind `GC_IMP_GX`. Both need `<math.h>` and nothing else. How to draw each is in [docs/procedural.md](../docs/procedural.md). The host tests check them against GxBake's own placement and picking; they have not run on hardware or in Dolphin.
+
+No hook exists yet, and none of this has been checked against the port's source. The likely places:
+
+1. **Flares.** After the world and models are drawn and before the HUD, for each light with a flare (the sun from the map's `light_environment`, or entities that ask for one): project its origin with the view and projection the renderer already has, test visibility (a trace from the eye, or `GX_PeekZ` at the light's pixel after the world pass), and draw with an orthographic projection over the screen. Load `NAME.tpl` with `gc_tpl_parse` and bind shapes with `gc_tpl_bind`.
+2. **Imposters.** Where studio models are culled by distance, draw the imposter instead past a cut-off: one quad per entity, the atlas bound once per model. Alpha test keeps the z-buffer right; with `--alpha soft`, draw them after the opaque pass, back to front.
