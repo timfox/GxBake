@@ -389,7 +389,44 @@ def pbr_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path |
 # keys of a [[maps]] rule that are about writing, not about the maps themselves
 MAPS_WRITE_KEYS = {"format", "bits", "quality", "gx", "container", "pack", "pictures", "recursive", "exclude",
 	"min_db", "max_edge", "min_edge", "mipmaps", "budget", "preview", "role", "formats", "pow2", "wrap", "weight",
-	"set", "lit_preview", "name"}
+	"set", "lit_preview", "name", "render", "render_size", "render_env", "render_tile", "glb", "exposure"}
+
+
+def _views(g: dict, root: Path):
+	"""render = ["sphere", …] and glb = "sphere": what to write next to the maps, and the environment."""
+	from . import matpreview
+
+	shapes = g.get("render") or []
+	shapes = [shapes] if isinstance(shapes, str) else list(shapes)
+	shapes = [x for s in shapes for x in str(s).replace(",", " ").split()]
+	for sh in shapes + ([g["glb"]] if g.get("glb") else []):
+		if sh not in matpreview.SHAPES:
+			raise ValueError(f"unknown shape {sh!r} (one of {', '.join(matpreview.SHAPES)})")
+	env = None
+	if shapes and g.get("render_env"):
+		e = Path(g["render_env"])
+		env = matpreview.load_environment(e if e.is_absolute() else root / e)
+	elif shapes:
+		env = matpreview.Environment()
+	return shapes, env
+
+
+def _write_views(maps: dict, stem: Path, g: dict, shapes: list[str], env, convention: str = "opengl") -> list[Written]:
+	from PIL import Image
+
+	from . import matpreview
+
+	res = []
+	for sh in shapes:
+		f = stem.parent / f"{stem.name}_{sh}.png"
+		f.parent.mkdir(parents=True, exist_ok=True)
+		Image.fromarray(matpreview.render(maps, sh, int(g.get("render_size", 384)), env, tile=float(g.get("render_tile", 1)),
+			convention=convention, exposure=float(g.get("exposure", 0.0)))).save(f)
+		res.append(Written(f, f.stat().st_size, "render"))
+	if g.get("glb"):
+		f = matpreview.write_glb(maps, stem.with_suffix(".glb"), g["glb"], stem.name, float(g.get("render_tile", 1)))
+		res.append(Written(f, f.stat().st_size, "glb"))
+	return res
 
 
 def maps_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
@@ -429,6 +466,7 @@ def maps_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path 
 	else:
 		sets, singles = {}, [f for f, _ in files]
 	sources = [(name, None, ps) for name, ps in sets.items()] + [(f.stem, f, None) for f in singles]
+	shapes, env = _views(g, root)
 	units = []
 	for name, f, ps in sources:
 		first = f if f is not None else ps["above"]
@@ -453,6 +491,11 @@ def maps_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path 
 				f.parent.mkdir(parents=True, exist_ok=True)
 				Image.fromarray(nm.preview(ms, z_range=mo.normal.z_range)).save(f)
 				res.append(Written(f, f.stat().st_size, "preview"))
+			if shapes or g.get("glb"):
+				from . import matpreview
+
+				conv = "directx" if mo.normal.convention == "directx" else "opengl"
+				res += _write_views(matpreview.maps_from_mapset(ms, mo.normal.z_range), stem, g, shapes, env, conv)
 			return res
 
 		units.append(Unit("maps", name, jobs, write, [f] if f is not None else list(ps.values()),
@@ -489,6 +532,7 @@ def material_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: P
 	be = modelgen.backend(models, g.get("tile"), g.get("overlap"), int(g.get("threads", 0)))
 	files = [(f, b) for f, b in expand(rule.inputs, root, recursive=bool(g.get("recursive", True)))
 		if not nm.is_generated(f) and not any(f.stem.lower().endswith("_" + s) for s in matgen.SUFFIX.values())]
+	shapes, env = _views(g, root)
 	exclude = g.get("exclude", [])
 	files = [(f, b) for f, b in files if not any(fnmatch.fnmatch(f.name, x) or fnmatch.fnmatch(str(f), x) for x in exclude)]
 	units = []
@@ -509,7 +553,7 @@ def material_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: P
 				pth.parent.mkdir(parents=True, exist_ok=True)
 				Image.fromarray(matgen.preview(mat)).save(pth)
 				res.append(Written(pth, pth.stat().st_size, "preview"))
-			return res
+			return res + _write_views(mat.maps, stem, g, shapes, env, go.normal.convention)
 
 		if preset:
 			u = _pbr_unit(matgen.to_pbr(mat, go.normal.convention), {**g, "preset": preset}, root, stem.parent, preview)
@@ -773,7 +817,7 @@ def _fingerprint(rule: Rule, root: Path, settings: dict) -> str:
 		{k: v for k, v in settings.items() if k not in ("jobs",)}], sort_keys=True, default=str).encode())
 	files: list[Path] = []
 	extra = []
-	for key in ("env", "rad", "wads", "model", "models", "set"):
+	for key in ("env", "rad", "wads", "model", "models", "set", "render_env"):
 		v = rule.options.get(key)
 		if isinstance(v, dict):
 			v = list(v.values())

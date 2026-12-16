@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import images
-from ..core import matgen
+from ..core import matgen, matpreview
 from ..core import normalmap as nm
 from .widgets import ImagePane, Task
 
@@ -307,10 +307,30 @@ class MaterialMapsWindow(QWidget):
 		right = QWidget()
 		self.grid = QGridLayout(right)
 		self.panes: dict[str, ImagePane] = {}
-		for i, k in enumerate(("lit", *matgen.MAPS[:2], "displacement", *matgen.MAPS[2:])):
+		for i, k in enumerate(("3d", "lit", *matgen.MAPS[:2], "displacement", *matgen.MAPS[2:])):
 			p = ImagePane(k)
 			self.panes[k] = p
 			self.grid.addWidget(p, i // 3, i % 3)
+		view = QWidget()
+		vl = QHBoxLayout(view)
+		vl.setContentsMargins(0, 0, 0, 0)
+		self.shape = QComboBox()
+		self.shape.addItems(["(no 3D view)", *matpreview.SHAPES])
+		self.shape.setCurrentText("sphere")
+		self.yaw = ParamSlider(-180, 180, 1, 0)
+		self.tile3d = ParamSlider(0.5, 8, 0.5, 1)
+		self.env_edit = QLineEdit()
+		self.env_edit.setPlaceholderText("built-in sky (or pick an HDRI/panorama)")
+		self.env_edit.setReadOnly(True)
+		eb = QPushButton("HDRI…")
+		eb.clicked.connect(self.pick_env)
+		for wdg in (QLabel("3D"), self.shape, QLabel("Turn"), self.yaw, QLabel("Repeat"), self.tile3d, self.env_edit, eb):
+			vl.addWidget(wdg, 1 if wdg in (self.yaw, self.env_edit) else 0)
+		self.shape.currentTextChanged.connect(self.schedule)
+		self.yaw.changed.connect(self.schedule)
+		self.tile3d.changed.connect(self.schedule)
+		self.env = None
+		self.env_path = ""
 		self.status = QLabel("Pick or drop a picture.")
 		self.logbox = QPlainTextEdit()
 		self.logbox.setReadOnly(True)
@@ -318,6 +338,7 @@ class MaterialMapsWindow(QWidget):
 		rwrap = QWidget()
 		rv = QVBoxLayout(rwrap)
 		rv.addWidget(right, 1)
+		rv.addWidget(view)
 		rv.addWidget(self.status)
 		rv.addWidget(self.logbox)
 
@@ -394,11 +415,18 @@ class MaterialMapsWindow(QWidget):
 		need = ("height",) if m == "height" else nm.DIRECTIONS if m == "pictures" else ("photo",)
 		return all(k in self.sources for k in need)
 
-	def compute(self, preview: bool = True):
+	def snapshot(self) -> dict:
+		"""Everything a preview needs, read from the widgets on the GUI thread."""
+		return {"mode": self.current_mode(), "nmo": self.nmo_options(), "gen": self.gen_options(),
+			"models": self.model_specs(), "shape": self.shape.currentText(), "yaw": self.yaw.value(),
+			"tile": self.tile3d.value(), "env": self.env_edit.text()}
+
+	def compute(self, snap: dict | None = None):
 		"""Run the current mode on the (reduced) sources: {name: H×W×3/4 uint8} for display."""
-		m = self.current_mode()
+		snap = snap or self.snapshot()
+		m = snap["mode"]
 		if m in ("height", "pictures"):
-			o = self.nmo_options()
+			o = snap["nmo"]
 			if m == "height":
 				ms = nm.generate(self._src("height"), o)
 			else:
@@ -406,13 +434,32 @@ class MaterialMapsWindow(QWidget):
 			shown = {k: ms.u8(k) for k in ms.maps}
 			shown["height"] = np.round(ms.height * 255).astype(np.uint8)
 			shown["lit"] = nm.preview(ms, z_range=o.normal.z_range)
+			self._render3d(matpreview.maps_from_mapset(ms, o.normal.z_range), shown,
+				"directx" if o.normal.convention == "directx" else "opengl", snap)
 			return shown
 		from ..core import modelgen
 
-		mat = matgen.generate(self._src("photo"), self.gen_options(), "preview", modelgen.backend(self.model_specs()))
+		mat = matgen.generate(self._src("photo"), snap["gen"], "preview", modelgen.backend(snap["models"]))
 		shown = {k: mat.rgba8(k) for k in mat.maps}
 		shown["lit"] = matgen.preview(mat)
+		self._render3d(mat.maps, shown, snap["gen"].normal.convention, snap)
 		return shown
+
+	def _render3d(self, maps: dict, shown: dict, convention: str, snap: dict) -> None:
+		sh = snap["shape"]
+		if sh not in matpreview.SHAPES:
+			return
+		if self.env is None or self.env_path != snap["env"]:
+			self.env = matpreview.load_environment(snap["env"]) if snap["env"] else matpreview.Environment()
+			self.env_path = snap["env"]
+		yaw = matpreview.DEFAULT_VIEW[sh][0] + snap["yaw"]
+		shown["3d"] = matpreview.render(maps, sh, 320, self.env, yaw=yaw, tile=snap["tile"], convention=convention, ss=1)
+
+	def pick_env(self):
+		f, _ = QFileDialog.getOpenFileName(self, "Panorama or HDRI", "", _IMAGE_FILTER)
+		if f:
+			self.env_edit.setText(f)
+			self.schedule()
 
 	def refresh(self):
 		if not self.ready():
@@ -420,7 +467,8 @@ class MaterialMapsWindow(QWidget):
 		self.gen += 1
 		gen = self.gen
 		self.status.setText("Working…")
-		task = Task(lambda _s, gen=gen: (gen, self.compute()))
+		snap = self.snapshot()
+		task = Task(lambda _s, gen=gen, snap=snap: (gen, self.compute(snap)))
 		task.signals.result.connect(self._show)
 		task.signals.error.connect(self._fail)
 		self.pool.start(task)
@@ -434,6 +482,11 @@ class MaterialMapsWindow(QWidget):
 			a = shown.get(k)
 			pane.set_array(a, k if a is None else f"{k}  {a.shape[1]}×{a.shape[0]}")
 			pane.setVisible(a is not None)
+		vis = [p for k, p in self.panes.items() if shown.get(k) is not None]
+		for p in self.panes.values():
+			self.grid.removeWidget(p)
+		for i, p in enumerate(vis):	# packed, no holes where a mode has no such map
+			self.grid.addWidget(p, i // 3, i % 3)
 		self.status.setText("Preview at up to %d px; export uses the full picture." % PREVIEW_EDGE)
 
 	def _fail(self, tb: str):
@@ -497,6 +550,10 @@ class MaterialMapsWindow(QWidget):
 		packs = [k for k, cb in self.pack_boxes.items() if cb.isChecked()]
 		common = {"format": self.fmt.currentText(), "bits": 16 if self.bits16.isChecked() else 8,
 			"gx": self.gx.isChecked(), "max_edge": self.max_edge.value(), "lit_preview": True}
+		if self.shape.currentText() in matpreview.SHAPES:	# the 3D view too, and the material on that shape as .glb
+			common.update(render=[self.shape.currentText()], glb=self.shape.currentText(), render_tile=self.tile3d.value())
+			if self.env_edit.text():
+				common["render_env"] = self.env_edit.text()
 		if m == "photo":
 			opts = {**self.gen_options().to_dict(), **common, "model": self.model_specs()}
 			if self.preset.currentIndex() > 0:

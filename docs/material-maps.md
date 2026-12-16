@@ -62,6 +62,16 @@ gxbake material stone.jpg -o out --model normal=normal_net.onnx --model height:0
 
 Big pictures run in tiles (`--tile`, default 512) with `--overlap` pixels of context, padded with the `--seamless` mode, so neither tiles nor texture edges show seams. Maps the model does not give are generated as usual (a learned height still gets GxBake's normal, AO and so on).
 
+## 3D preview and glTF
+
+`--render sphere|cube|plane` (repeatable) writes `<name>_<shape>.png`: the material ray-traced on that shape in numpy, lit by `--env` (an equirect panorama or HDRI, any format `gxbake hdr` reads) or by a built-in sky with a sun. Diffuse light is the panorama's cosine-convolved irradiance; reflections come from blurred copies picked by roughness, with a split-sum Fresnel fit (Karis' analytic approximation); AO darkens both; ACES tone mapping. `--render-tile` repeats the texture, `--render-size` and `--exposure` do what they say. It shows how the maps read as a PBR material, not what TEV will draw: `gxbake pbr --preview` shows that.
+
+`--glb sphere|cube|plane` writes `<name>.glb`, a binary glTF 2.0 file with the material on that shape and every map embedded (baseColor, normal, occlusion, and roughness/metallic packed as glTF wants: G = roughness, B = metallic), for a look in Blender, any glTF viewer or an engine. Tangents are included; the normal map is OpenGL convention, as glTF requires. `gxbake pbr` reads the file back.
+
+In a manifest: `render = ["sphere", "cube"]`, `render_env = "sky.hdr"`, `render_tile = 2`, `glb = "sphere"`. In the window, the **3D** row picks the shape, turn, repeats and HDRI; the view updates with the sliders, and **Export** also writes the render and the `.glb`.
+
+`gxbake material --gamma 1.2` adjusts the photo's gamma before anything is estimated (above 1 lifts shadows).
+
 ## Packing and GX output
 
 `--gx` writes a TPL per source: the normal as IA8 (X in intensity, Y in alpha, Z rebuilt by the indirect stage, as `gxbake pbr` lays it out), the grey maps as I4/I8, all chosen by PSNR under `--min-db`/`--budget` like every other autotex job. `--pack` writes several maps into one texture:

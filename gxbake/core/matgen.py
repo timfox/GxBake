@@ -110,6 +110,7 @@ class GenOptions:
 	maps: tuple[str, ...] = DEFAULT_MAPS
 	seamless: str = "wrap"
 	make_tileable: float = 0.0	# 0 … 0.5: border width cross-faded with a half-offset copy
+	gamma: float = 1.0	# source gamma tweak before anything else: > 1 lifts shadows, < 1 deepens them
 	albedo: AlbedoOptions = field(default_factory=AlbedoOptions)
 	height: HeightOptions = field(default_factory=HeightOptions)
 	normal: NormalOptions = field(default_factory=NormalOptions)
@@ -142,7 +143,7 @@ class GenOptions:
 				setattr(o, k2, replace(cur, **v))
 			elif k2 == "maps":
 				o.maps = parse_maps(v)
-			elif k2 in ("seamless", "make_tileable", "max_edge"):
+			elif k2 in ("seamless", "make_tileable", "max_edge", "gamma"):
 				setattr(o, k2, v)
 			else:
 				pre, _, rest = k2.partition("_")
@@ -161,6 +162,8 @@ class GenOptions:
 			raise ValueError(f"normal detector must be one of {DETECTORS}")
 		if self.normal.convention not in CONVENTIONS:
 			raise ValueError(f"normal convention must be one of {CONVENTIONS}")
+		if not 0.1 <= float(self.gamma) <= 10:
+			raise ValueError("gamma must be between 0.1 and 10")
 		if not 0 <= float(self.make_tileable) <= 0.5:
 			raise ValueError("make_tileable is a border fraction from 0 to 0.5")
 		bad = [m for m in self.maps if m not in MAPS]
@@ -430,6 +433,8 @@ def generate(src, opts: GenOptions | None = None, name: str = "material", backen
 	o.validate()
 	srgb = load_photo(src, o.max_edge)
 	notes = []
+	if o.gamma != 1.0:
+		srgb = np.clip(srgb, 0, 1) ** (1.0 / o.gamma)
 	if o.make_tileable > 0:
 		srgb = make_tileable(srgb, float(o.make_tileable))
 		notes.append(f"made tileable ({o.make_tileable:.0%} border cross-fade)")
