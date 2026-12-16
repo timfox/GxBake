@@ -35,3 +35,8 @@ void GX_SetArray( u32 a, void *p, u8 s ) { (void)p; printf( "SetArray %u %d\n", 
 void GX_InvVtxCache( void ) { printf( "InvVtxCache\n" ); }
 void GX_CallDispList( void *l, u32 n ) { (void)l; printf( "CallDispList %u\n", (unsigned)n ); }
 void GX_SetChanMatColor( s32 c, GXColor k ) { printf( "SetChanMatColor %d %d %d %d %d\n", (int)c, k.r, k.g, k.b, k.a ); }
+void GX_Begin( u8 prim, u8 fmt, u16 n ) { printf( "Begin %d %d %d\n", prim, fmt, n ); }
+void GX_Position3f32( f32 x, f32 y, f32 z ) { printf( "Position %.3f %.3f %.3f\n", x, y, z ); }
+void GX_Color4u8( u8 r, u8 g, u8 b, u8 a ) { printf( "Color %d %d %d %d\n", r, g, b, a ); }
+void GX_TexCoord2f32( f32 s, f32 t ) { printf( "TexCoord %.4f %.4f\n", s, t ); }
+void GX_End( void ) { printf( "End\n" ); }
