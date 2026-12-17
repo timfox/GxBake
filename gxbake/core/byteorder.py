@@ -62,6 +62,7 @@ LE_SPEC_WRITERS: dict[str, str] = {
 	"camera.py": "reads little-endian sources; .gcam itself is big-endian",
 	"archives.py": "magic comparison against a little-endian source header (VPK signature)",
 	"consoletex.py": "decodes PS1 15-bit colours (little-endian source data) in memory",
+	"matpreview.py": "binary glTF (.glb) is little-endian by specification; a host-side preview, never staged",
 	"source_bsp.py": "rebuilds a little-endian LZMA-alone header in memory to decompress Source lumps",
 }
 

@@ -1316,7 +1316,7 @@ def _maps(args) -> int:
 		Path(args.save_settings).write_text(json.dumps(mo.to_dict(), indent=1), encoding="utf-8")
 	rule = {k: v for k, v in mo.to_dict().items()}
 	rule.update(format=args.format, bits=args.bits, quality=args.quality, gx=args.gx, pack=args.pack or [],
-		lit_preview=args.lit_preview, pictures=args.pictures_mode)
+		lit_preview=args.lit_preview, pictures=args.pictures_mode, **_view_opts(args))
 	if args.pictures:
 		rule["set"] = dict(zip(nm.DIRECTIONS, args.pictures))
 		if args.name:
@@ -1329,13 +1329,37 @@ def _maps(args) -> int:
 	return _run_rules(args, "maps", _rule_opts(args, **rule))
 
 
+def _view_opts(args) -> dict:
+	o = {}
+	if args.render:
+		o.update(render=args.render, render_size=args.render_size, render_tile=args.render_tile, exposure=args.exposure)
+		if args.env:
+			o["render_env"] = str(Path(args.env).resolve())
+	if args.glb:
+		o["glb"] = args.glb
+	return o
+
+
+def _add_view_args(p) -> None:
+	from .core import matpreview
+
+	g = p.add_argument_group("3D preview and glTF")
+	g.add_argument("--render", action="append", choices=matpreview.SHAPES,
+		help="also write <name>_<shape>.png: the material on a sphere, cube or plane under image-based light (repeatable)")
+	g.add_argument("--env", metavar="HDRI", help="--render: equirect panorama or HDRI to light it (default: a built-in sky)")
+	g.add_argument("--render-size", type=int, default=384, help="--render: picture size")
+	g.add_argument("--render-tile", type=float, default=1.0, help="--render/--glb: texture repeats across the shape")
+	g.add_argument("--exposure", type=float, default=0.0, help="--render: stops")
+	g.add_argument("--glb", choices=matpreview.SHAPES, help="also write <name>.glb: the material on this shape, maps embedded")
+
+
 def _material(args) -> int:
 	from .core import matgen, modelgen
 
 	opts: dict = {}
 	if args.settings:
 		opts.update(json.loads(Path(args.settings).read_text(encoding="utf-8")))
-	flat = {"seamless": args.seamless, "make_tileable": args.make_tileable, "maps": args.maps,
+	flat = {"seamless": args.seamless, "make_tileable": args.make_tileable, "maps": args.maps, "gamma": args.gamma,
 		"albedo_delight": args.delight, "albedo_shadow_lift": args.shadow_lift,
 		"height_invert": True if args.height_invert else None, "height_contrast": args.height_contrast,
 		"height_blur": args.height_blur, "normal_strength": args.normal_strength, "normal_detector": args.detector,
@@ -1357,7 +1381,7 @@ def _material(args) -> int:
 		return 1
 	rule = go.to_dict()
 	rule.update(format=args.format, bits=args.bits, quality=args.quality, lit_preview=args.lit_preview,
-		model=args.model or [], tile=args.tile, overlap=args.overlap)
+		model=args.model or [], tile=args.tile, overlap=args.overlap, **_view_opts(args))
 	if args.preset:
 		rule["preset"] = args.preset
 	return _run_rules(args, "material", _rule_opts(args, **rule))
@@ -1804,6 +1828,7 @@ def _add_auto_parsers(sub) -> None:
 	g.add_argument("--lit-preview", action="store_true", help="also write <name>_lit.png, the maps under one light")
 	g.add_argument("--settings", metavar="JSON", help="load settings saved with --save-settings (flags override them)")
 	g.add_argument("--save-settings", metavar="JSON", help="write the settings used, to reuse or put in a manifest")
+	_add_view_args(m)
 	m.set_defaults(fn=_maps)
 
 	mt = sub.add_parser("material", help="a full PBR set (albedo, normal, height, roughness, metallic, AO, specular) "
@@ -1844,6 +1869,8 @@ def _add_auto_parsers(sub) -> None:
 	mt.add_argument("--lit-preview", action="store_true", help="also write <name>_lit.png")
 	mt.add_argument("--settings", metavar="JSON")
 	mt.add_argument("--save-settings", metavar="JSON")
+	mt.add_argument("--gamma", type=float, help="source gamma tweak before analysis (>1 lifts shadows)")
+	_add_view_args(mt)
 	mt.set_defaults(fn=_material)
 
 	h = sub.add_parser("hdr", help="EXR/HDR/PFM to tone-mapped textures, overbright lightmaps or GX sphere maps")

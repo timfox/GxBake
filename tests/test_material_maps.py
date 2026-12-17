@@ -371,3 +371,71 @@ def test_material_maps_window(tmp_path):
 	w.apply_settings(s)
 	assert w.settings() == s
 	w.close()
+
+
+# -- 3D preview and glTF ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_render_lights_the_side_facing_the_light(axis):
+	"""One dome across the texture on a plane facing the camera, light only from screen right (or up):
+	that half of the dome must be the brighter one, so the tangent frame and the OpenGL convention agree."""
+	from gxbake.core import matpreview as mp
+
+	n = 64
+	y, x = np.mgrid[0:n, 0:n]
+	h = np.sqrt(np.clip(1 - ((x - 31.5) ** 2 + (y - 31.5) ** 2) / 31 ** 2, 0, 1)).astype(np.float32)
+	nrm = matgen.encode_normals(matgen.normals_from_height(h, 2, "central", "replicate"))
+	env = np.zeros((64, 128, 3), np.float32)
+	d = mp._equirect_dirs(128, 64)
+	env[d[..., axis] > 0.8] = 3.0
+	img = mp.render({"normal": nrm, "roughness": np.ones((n, n), np.float32)}, "plane", 128, mp.Environment(env),
+		yaw=0, pitch=90, ss=1, background=False).astype(float).mean(-1)
+	core = img[30:98, 30:98]	# inside the plane
+	if axis == 0:
+		lo, hi = core[:, :34].mean(), core[:, 34:].mean()	# left, right
+	else:
+		hi, lo = core[:34].mean(), core[34:].mean()	# top, bottom
+	assert hi > lo + 8, (lo, hi)
+
+
+@pytest.mark.parametrize("shape", ["sphere", "cube", "plane"])
+def test_render_shapes(shape):
+	from gxbake.core import matpreview as mp
+
+	m = matgen.generate(_photo(64), matgen.GenOptions())
+	img = mp.render(m.maps, shape, 64, ss=1)
+	assert img.shape == (64, 64, 3) and img.dtype == np.uint8 and img.std() > 5
+	ms = nm.generate(PARITY / "height.png")
+	assert mp.render(mp.maps_from_mapset(ms), shape, 48, ss=2).shape == (48, 48, 3)
+
+
+@pytest.mark.parametrize("shape", ["sphere", "cube", "plane"])
+def test_glb_round_trips_through_the_gltf_reader(tmp_path, shape):
+	from gxbake.core import matpreview as mp
+
+	m = matgen.generate(_photo(32), matgen.GenOptions())
+	path = mp.write_glb(m.maps, tmp_path / "m.glb", shape, "stone")
+	data = path.read_bytes()
+	assert data[:4] == b"glTF" and struct_len(data) == len(data)
+	mats = pbr.load_gltf(path)
+	assert len(mats) == 1 and {"albedo", "normal", "roughness", "metallic", "ao"} <= set(mats[0].maps)
+	assert np.abs(mats[0].maps["roughness"] - m.maps["roughness"]).max() < 2 / 255
+	doc = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])
+	pos = doc["accessors"][doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+	assert pos["count"] > 3 and len(pos["min"]) == 3
+
+
+def struct_len(data: bytes) -> int:
+	return int.from_bytes(data[8:12], "little")
+
+
+def test_cli_render_and_glb(tmp_path):
+	from gxbake.cli import main
+
+	assert main(["material", str(PARITY / "colour.png"), "-o", str(tmp_path), "--render", "sphere", "--render", "cube",
+		"--glb", "plane", "--render-size", "64", "--gamma", "1.3"]) == 0
+	names = {f.name for f in tmp_path.iterdir()}
+	assert {"colour_sphere.png", "colour_cube.png", "colour.glb"} <= names
+	assert main(["maps", str(PARITY / "height.png"), "-o", str(tmp_path / "m"), "--render", "plane", "--render-size", "64"]) == 0
+	assert (tmp_path / "m" / "height_plane.png").is_file()

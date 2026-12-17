@@ -903,6 +903,8 @@ gxbake maps [inputs ...] --output OUTPUT [--min-db MIN_DB] [--max-edge MAX_EDGE]
     [--spec-invert] [--spec-blur-sharp SPEC_BLUR_SHARP] [--channel {luma,r,g,b,a,average}] [--exact]
     [--format {png,tga,tif,jpg,bmp,webp,none}] [--bits {8,16}] [--quality QUALITY] [--gx] [--pack
     {normal-ao,normal-spec,orm,ia8-normal}] [--lit-preview] [--settings JSON] [--save-settings JSON]
+    [--render {sphere,cube,plane}] [--env HDRI] [--render-size RENDER_SIZE] [--render-tile
+    RENDER_TILE] [--exposure EXPOSURE] [--glb {sphere,cube,plane}]
 ```
 
 | Argument | Default | Description |
@@ -955,6 +957,12 @@ gxbake maps [inputs ...] --output OUTPUT [--min-db MIN_DB] [--max-edge MAX_EDGE]
 | `--lit-preview` |  | also write <name>_lit.png, the maps under one light |
 | `--settings JSON` |  | load settings saved with --save-settings (flags override them) |
 | `--save-settings JSON` |  | write the settings used, to reuse or put in a manifest |
+| `--render {sphere,cube,plane}` |  | also write <name>_<shape>.png: the material on a sphere, cube or plane under image-based light (repeatable) |
+| `--env HDRI` |  | --render: equirect panorama or HDRI to light it (default: a built-in sky) |
+| `--render-size RENDER_SIZE` | `384` | --render: picture size |
+| `--render-tile RENDER_TILE` | `1.0` | --render/--glb: texture repeats across the shape |
+| `--exposure EXPOSURE` |  | --render: stops |
+| `--glb {sphere,cube,plane}` |  | also write <name>.glb: the material on this shape, maps embedded |
 
 ## `gxbake material`
 
@@ -972,7 +980,9 @@ gxbake material inputs [inputs ...] --output OUTPUT [--min-db MIN_DB] [--max-edg
     [--gloss] [--metal-threshold METAL_THRESHOLD] [--ao-strength AO_STRENGTH] [--ao-radius
     AO_RADIUS] [--work-edge WORK_EDGE] [--model [MAP[:CH],...=]MODEL.onnx] [--tile TILE] [--overlap
     OVERLAP] [--format {png,tga,tif,jpg,bmp,webp,none}] [--bits {8,16}] [--quality QUALITY]
-    [--lit-preview] [--settings JSON] [--save-settings JSON]
+    [--lit-preview] [--settings JSON] [--save-settings JSON] [--gamma GAMMA] [--render
+    {sphere,cube,plane}] [--env HDRI] [--render-size RENDER_SIZE] [--render-tile RENDER_TILE]
+    [--exposure EXPOSURE] [--glb {sphere,cube,plane}]
 ```
 
 | Argument | Default | Description |
@@ -1019,6 +1029,13 @@ gxbake material inputs [inputs ...] --output OUTPUT [--min-db MIN_DB] [--max-edg
 | `--lit-preview` |  | also write <name>_lit.png |
 | `--settings JSON` |  |  |
 | `--save-settings JSON` |  |  |
+| `--gamma GAMMA` |  | source gamma tweak before analysis (>1 lifts shadows) |
+| `--render {sphere,cube,plane}` |  | also write <name>_<shape>.png: the material on a sphere, cube or plane under image-based light (repeatable) |
+| `--env HDRI` |  | --render: equirect panorama or HDRI to light it (default: a built-in sky) |
+| `--render-size RENDER_SIZE` | `384` | --render: picture size |
+| `--render-tile RENDER_TILE` | `1.0` | --render/--glb: texture repeats across the shape |
+| `--exposure EXPOSURE` |  | --render: stops |
+| `--glb {sphere,cube,plane}` |  | also write <name>.glb: the material on this shape, maps embedded |
 
 ## `gxbake hdr`
 
