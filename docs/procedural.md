@@ -134,6 +134,24 @@ Outputs: `NAME.tpl` (colour atlas, plus the normal atlas), `NAME.gcimp` (44-byte
 
 A typical LOD: draw the real model up close and switch to the imposter past a distance where one frame's texels are about a pixel.
 
+## Procedural skies (`gxbake sky @preset`)
+
+Any sky input that starts with `@` is generated instead of read: `@PRESET` or `@PRESET:key=value,...`. It bakes into the same six 128² CMPR sides as an image sky, so it works with `gxbake sky`, `[[sky]]` manifest rules and the app's Generate tab (kind **Sky**).
+
+```sh
+gxbake sky @sunset -o staged/valve --name dusk1 --preview dusk1.png
+gxbake sky "@day:clouds=0.7,azimuth=120,seed=4" -o staged/valve --name meadow
+gxbake sky @night:moon=0.5 -o staged/valve --name night
+```
+
+Presets: `day`, `morning`, `sunset`, `dusk`, `night`, `overcast`, `storm`, `alien`. Keys: `sun` (sun elevation in degrees; the sky colours follow it from night to noon), `azimuth`, `clouds` (cover 0–1), `cloud_scale`, `cloud_height`, `haze`, `stars` (brightness 0–1, fading in after sunset), `moon` (phase, 0 new to 1 full), `moon_el`, `moon_az`, `zenith`/`horizon`/`ground` (RRGGBB colours that override the palette) and `seed`. Stars are hashed from the view direction and clouds sit on a flat layer, so all six sides meet without seams.
+
+```toml
+[[sky]]
+inputs = ["@sunset:clouds=0.4"]
+name = "dusk1"
+```
+
 ## What is verified
 
 The C readers are compiled on the host with `-std=c89 -pedantic -Werror` and checked against GxBake's Python: flare quads and corners match to a thousandth of a pixel, imposter frame picks match exactly over hundreds of random directions, and the GX draw calls are checked against the recording stub. None of this has run on GameCube hardware or in Dolphin, and nothing is wired into the Xash3D port yet. The asset looks were checked by eye in GxBake's previews only.

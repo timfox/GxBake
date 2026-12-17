@@ -616,6 +616,9 @@ def sky_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path |
 	units = []
 	groups: list[list[Path]] = []
 	for raw in rule.inputs:
+		if raw.startswith("@"):	# procedural sky spec, not a file
+			groups.append([Path(raw)])
+			continue
 		p = Path(raw)
 		p = p if p.is_absolute() else root / p
 		if any(c in raw for c in "*?["):
@@ -633,7 +636,8 @@ def sky_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path |
 			sky = skybox.build(paths, opts, name)
 			return [_save(out / rel, data, "sky") for rel, data in sky.files().items()]
 
-		units.append(Unit("sky", str(paths[0].stem), [], write_sky, paths, fixed_bytes=6 * skybox.SKY_BYTES,
+		units.append(Unit("sky", str(paths[0].stem), [], write_sky, [p for p in paths if not str(p).startswith("@")],
+			fixed_bytes=6 * skybox.SKY_BYTES,
 			notes=["skies live in the port's 48 KiB sky block, outside the texture pool"]))
 	return units
 

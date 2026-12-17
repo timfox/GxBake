@@ -209,7 +209,7 @@ def imposter_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: P
 
 # -- one-call helpers (GUI, scripts) ----------------------------------------------------------------------
 
-KINDS = ("kit", "flare", "imposter")
+KINDS = ("kit", "flare", "imposter", "sky")
 
 
 def units_for(kind: str, inputs: list[str], options: dict, out: Path, preview: Path | None = None) -> list[Unit]:
@@ -257,6 +257,15 @@ def show(kind: str, spec: str, options: dict) -> dict:
 		info["texture bytes"] = sum(p.option.bytes for p in placed)
 		info["shapes"] = ", ".join(info["shapes"])
 		return {"title": title, "source": source, "result": result, "info": info}
+	elif kind == "sky":
+		from . import skybox
+
+		sky = skybox.build([Path(spec)], skybox.SkyOptions(), options.get("name"))
+		src = skybox.cross_preview(sky.sides)
+		res = skybox.cross_preview(sky.decoded())
+		return {"title": f"sky: {sky.name} (procedural)", "source": src, "result": res,
+			"info": {"name": sky.name, "sides": "6 × 128² CMPR", "bytes": sum(map(len, sky.cmpr.values())),
+				"files": f"media/sky_{sky.name}{{rt,bk,lf,ft,up,dn}}.cmp", "worldspawn": f'"skyname" "{sky.name}"'}}
 	elif kind == "imposter":
 		from . import imposter
 

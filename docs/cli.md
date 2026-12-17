@@ -650,7 +650,7 @@ gxbake sky inputs [inputs ...] --output OUTPUT [--name NAME] [--layout
 
 | Argument | Default | Description |
 | --- | --- | --- |
-| `inputs` … |  | one image (equirectangular panorama, .hdr, 4:3/3:4 cross, 6:1 strip or a photo), six face images, or a folder holding them |
+| `inputs` … |  | one image (equirectangular panorama, .hdr, 4:3/3:4 cross, 6:1 strip or a photo), six face images, a folder holding them, or a procedural sky: @day, @morning, @sunset, @dusk, @night, @overcast, @storm, @alien, with key=value after a colon (@sunset:sun=5,clouds=0.6,seed=2; keys: sun azimuth clouds cloud_scale cloud_height haze stars moon moon_el moon_az zenith horizon ground seed) |
 | `-o OUTPUT`, `--output OUTPUT` |  | **Required.** staged gamedir; sides go to media/sky_<name><side>.cmp |
 | `--name NAME` |  | sky name (worldspawn "skyname"); default from the file name |
 | `--layout {auto,equirect,cross,strip,faces,photo}` | `auto` | how to read the input; auto guesses from its shape |

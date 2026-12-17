@@ -127,6 +127,8 @@ gxbake sky cube/ -o staged/valve --preview alps.png          # six faces in a fo
 gxbake sky vista.jpg -o staged/valve --fov 120 --env 512     # a flat photo, plus gfx/env TGAs
 ```
 
+An input of `@PRESET[:key=value,...]` (`@day`, `@sunset`, `@night:moon=0.5`, ...) generates the sky instead: time of day, sun, moon, stars and clouds. See [docs/procedural.md](docs/procedural.md#procedural-skies-gxbake-sky-preset).
+
 The input layout is guessed from its shape, or set with `--layout`:
 
 | Layout | Input |
