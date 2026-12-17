@@ -97,6 +97,8 @@ It also lists sprites, the sky and the BSP size, anything referenced but not sta
 
 `gxbake squeeze <staged gamedir>` measures optional packing techniques on the real files: detail-aware mip trimming, optimal and deadband animation runs, animation keyframe fitting, indexed (CI4/CI8 + TLUT, k-means CI4) skins, DSP ADPCM sound, s16 vertices, CMPR lightmaps, duplicate textures, Yaz0 (plain and with CMPR byte splitting) and deflate. It prints bytes before and after per memory window. `-o OUT` writes the ones the port reads today, `--emit` also writes the formats that need port support, `--only`/`--skip` pick techniques, and `--preset lossless|balanced|max` sets the quality floor. See [docs/packing.md](docs/packing.md) for the numbers on sample assets, the ranking and what the port must add.
 
+`gxbake dl` packs static studio models as GX display lists with each attribute in its own mode (const, direct, index8, index16) and the smallest type and fixed-point shift within a tolerance; 45 % smaller than the port's GCsd lists on the sample models, with positions 4× more precise. `gxbake chanpack` puts a material's single-channel maps (AO, gloss, height, masks) and its colour map into the fewest GX texture bytes, trying every grouping into I4/IA4/IA8/CMPR/RGB565 containers, stretching narrow ranges for TEV to undo and turning flat maps into konstants (`--material DIR` finds PBR sets by file name, ORM and mask maps included). Both are `[[dl]]` and `[[chanpack]]` rules in `gxbake build` manifests and **Display Lists** / **Pack Channels…** in the app's toolbar.
+
 ### Disc usage
 
 `gxbake disc <staged gamedir>` shows what the tree costs on a disc: every file rounded up to 2 KiB ISO9660 sectors (the disc builder exposes game data through ISO9660), the share of the 1.36 GiB disc, and a breakdown by directory. It also lists byte-identical files, textures stored in more than one `.gct` (same CMPR bytes; each map loads its own pack, so this only costs disc), and files under `models/`, `gc_studio/` and `sound/` that no map names. The game DLL may still precache those, so treat that list as a place to look, and pass `--include` for models you know are needed. `--json` gives the same data.
@@ -156,6 +158,16 @@ gxbake auto art/ -o build/tex --budget 448K -j 4
 gxbake pbr materials/ crate.glb -o build/mats --preset lit
 gxbake hdr lightmaps/ -o build/lm --mode lightmap
 gxbake build --init && gxbake build
+```
+
+## Procedural assets: starter kit, lens flares, imposters
+
+GxBake also makes assets. `gxbake kit` generates small effects any GameCube-era game can use as they are: glows, sparks, smoke, fire and explosion flipbooks, snowflakes (stylised or grown with Reiter's crystal model), stars and star fields, decals, seamless noise, clouds, caustics and water normals, lighting ramps, a matcap, dither, debug grids and fractals (Mandelbrot, Julia, Burning Ship, Sierpinski, Koch). `gxbake flare` builds lens flares (presets or your own JSON/TOML) as white element textures plus a `.gcflare` placement file that `port/gc_flare.c` turns into screen quads. `gxbake imposter` renders a model from many directions into one atlas plus a `.gcimp` that `port/gc_imposter.c` uses to pick the frame and build the quad, for cheap far LODs. All three are seeded, go through the automatic GX format picker and budgets, work as `[[kit]]`, `[[flare]]` and `[[imposter]]` manifest rules, and have a **Generate** tab in the app. See [docs/procedural.md](docs/procedural.md).
+
+```sh
+gxbake kit @basic fire snowflake:style=lace,variants=4 -o build/fx
+gxbake flare sun anamorphic -o build/flares --preview build/pv
+gxbake imposter props/tree.obj --pitches 0,30 -o build/imp
 ```
 
 ## Source, Quake and Quake II formats
@@ -277,6 +289,7 @@ gxbake material photos/stone.jpg -o build/mats --preset lit --seamless mirror --
 - Drag files or a whole gamedir onto the window, or use **Add Files…** / **Add Folder…**.
 - Expand a WAD, BSP, model, texture pack or skybox to preview each texture in it.
 - **Convert Video…** turns any video into `<output>/media/<name>.thp` with the THP settings (see [docs/video.md](docs/video.md)).
+- **Generate…** (the **Generate** tab) previews and writes procedural kit assets, lens flares and imposters under `<output>/procedural/` (see [docs/procedural.md](docs/procedural.md)).
 - **Material Maps…** (Ctrl+M) opens the map generator: drop a height picture, four lit photos or a colour photo, move the sliders, watch the maps and a lit preview update, then export images, packs and TPLs (see [Material maps](#material-maps)).
 - **Add Skybox…** makes the six sky sides from a panorama, cubemap cross or strip, photo, or six face images (see [Skies from panoramas](#skies-from-panoramas)).
 - The middle panes show the source next to the decoded GameCube result, with PSNR and byte counts in the **Inspector** tab.

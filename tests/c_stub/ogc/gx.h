@@ -8,6 +8,7 @@
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int8_t s8; typedef int32_t s32; typedef float f32;
 typedef struct { u32 id; } GXTexObj;
 typedef struct { u32 id; } GXTlutObj;
+typedef struct { u8 r, g, b, a; } GXColor;
 enum {
 	GX_FALSE = 0, GX_TRUE = 1, GX_DISABLE = 0, GX_ENABLE = 1,
 	GX_TF_CI4 = 8, GX_TF_CI8 = 9,
@@ -29,7 +30,8 @@ enum {
 	GX_BM_NONE = 0, GX_BM_BLEND = 1, GX_BL_ZERO = 0, GX_BL_ONE = 1, GX_BL_SRCALPHA = 4, GX_BL_INVSRCALPHA = 5, GX_LO_CLEAR = 0,
 	GX_INDTEXSTAGE0 = 0, GX_ITS_1 = 0, GX_ITM_0 = 1, GX_ITF_8 = 0, GX_ITB_ST = 3, GX_ITW_OFF = 0, GX_ITBA_OFF = 0,
 	GX_TEV_KCSEL_1_4 = 6,
-	GX_PERSPECTIVE = 0, GX_ORTHOGRAPHIC = 1
+	GX_PERSPECTIVE = 0, GX_ORTHOGRAPHIC = 1,
+	GX_QUADS = 0x80, GX_VTXFMT0 = 0
 };
 void GX_InitTlutObj( GXTlutObj *obj, void *lut, u8 fmt, u16 entries );
 void GX_LoadTlut( GXTlutObj *obj, u32 name );
@@ -48,6 +50,11 @@ void GX_SetTevColorOp( u8 st, u8 op, u8 bias, u8 scale, u8 clamp, u8 reg );
 void GX_SetTevAlphaIn( u8 st, u8 a, u8 b, u8 c, u8 d );
 void GX_SetTevAlphaOp( u8 st, u8 op, u8 bias, u8 scale, u8 clamp, u8 reg );
 void GX_SetTevKColorSel( u8 st, u8 sel );
+void GX_Begin( u8 prim, u8 fmt, u16 n );
+void GX_Position3f32( f32 x, f32 y, f32 z );
+void GX_Color4u8( u8 r, u8 g, u8 b, u8 a );
+void GX_TexCoord2f32( f32 s, f32 t );
+void GX_End( void );
 void GX_SetTevDirect( u8 st );
 void GX_SetNumIndStages( u8 n );
 void GX_SetIndTexOrder( u8 ind, u8 tc, u8 map );
@@ -58,4 +65,11 @@ void GX_SetAlphaCompare( u8 c0, u8 r0, u8 op, u8 c1, u8 r1 );
 void GX_SetZCompLoc( u8 before );
 void GX_SetBlendMode( u8 type, u8 src, u8 dst, u8 op );
 void GX_LoadProjectionMtx( f32 mt[4][4], u8 type );
+void GX_ClearVtxDesc( void );
+void GX_SetVtxDesc( u8 attr, u8 type );
+void GX_SetVtxAttrFmt( u8 vtxfmt, u32 attr, u32 comptype, u32 compsize, u32 frac );
+void GX_SetArray( u32 attr, void *ptr, u8 stride );
+void GX_InvVtxCache( void );
+void GX_CallDispList( void *list, u32 size );
+void GX_SetChanMatColor( s32 chan, GXColor c );
 #endif

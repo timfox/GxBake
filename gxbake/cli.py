@@ -775,6 +775,8 @@ def _squeeze_opts(args):
 	for k in ("min_db", "skin_db", "anim_tol", "anim_fit"):
 		if getattr(args, k) is not None:
 			vals[k] = getattr(args, k)
+	if getattr(args, "dl_pos_tol", None) is not None:
+		vals["dl_pos_tol"] = args.dl_pos_tol
 	return squeeze.SqueezeOptions(**vals, yaz0=not args.no_yaz0, techniques=keys)
 
 
@@ -791,6 +793,129 @@ def _squeeze(args) -> int:
 	if args.output:
 		written = squeeze.apply(root, Path(args.output), opt, args.emit, args.match)
 		print(f"wrote {len(written)} files to {args.output}")
+	return 0
+
+
+def _dl(args) -> int:
+	from .core import gxdl, squeeze
+
+	opts = gxdl.DLOptions(pos_tol=args.pos_tol, uv_tol=args.uv_tol, nrm_tol=args.nrm_tol,
+		recentre=not args.no_recentre, uv_shift=not args.no_uv_shift, allow_index=not args.direct)
+	rows, rc = [], 0
+	for p in map(Path, args.paths):
+		data = p.read_bytes()
+		try:
+			model = gxdl.studio_dl_model(data, with_colour=args.colour, with_normals=args.normals,
+				skins_from=squeeze._dl_texture_source(p, data))
+			packed = gxdl.pack(model, opts)
+			err = gxdl.max_errors(model, packed)
+		except (ValueError, struct.error, IndexError) as exc:
+			print(f"{p.name}: {exc}", file=sys.stderr)
+			rc = 1
+			continue
+		before = gxdl.gcsd_bytes(model)
+		row = {"file": p.name, "triangles": err["triangles"], "gcsd_bytes": before, "bytes": packed.total,
+			"display_list_bytes": packed.dl_bytes, "array_bytes": packed.array_bytes,
+			"vertex_bytes": packed.vertex_bytes, "layout": packed.describe(), "offset": packed.offset,
+			"max_error": {k: v for k, v in err.items() if k != "triangles"}}
+		rows.append(row)
+		if args.output:
+			out = Path(args.output)
+			out.mkdir(parents=True, exist_ok=True)
+			(out / (p.stem + ".gxdl")).write_bytes(packed.blob)
+		if not args.json:
+			saved = 1 - packed.total / before if before else 0
+			print(f"{p.name}: {err['triangles']} triangles, GCsd {before:,} B → {packed.total:,} B ({saved:.0%} smaller)")
+			print(f"  {packed.vertex_bytes} B/vertex (GCsd 8): {packed.describe()}")
+			print(f"  worst error: positions {err['pos']:.3g} units, texcoords {err['tex']:.3g} texel"
+				+ (f", normals {err['nrm']:.2f}°" if args.normals else ""))
+	if args.json:
+		print(json.dumps(rows, indent=2))
+	return rc
+
+
+def _chanpack_channel(spec: str, default_db: float, remap: bool):
+	from .core import chanpack
+
+	if "=" not in spec:
+		raise SystemExit(f"'{spec}': use NAME=IMAGE[:r|g|b|a][:invert][@DB]")
+	name, rest = spec.split("=", 1)
+	try:
+		return chanpack.load_channel(name, rest, default_db, remap)
+	except ValueError as exc:
+		raise SystemExit(str(exc)) from exc
+
+
+def _chanpack_sets(args) -> int:
+	from .core import chanpack, pbr
+
+	sets = pbr.find_sets([Path(p) for p in args.material])
+	if not sets:
+		print("chanpack: no material sets found (files are grouped by name: rock_albedo.png, rock_ao.png …)",
+			file=sys.stderr)
+		return 1
+	rows, rc = {}, 0
+	for name, chans in sets.items():
+		base, maps = chanpack.from_set(chans, args.db, not args.no_remap)
+		if not maps:
+			continue
+		try:
+			res = chanpack.pack(maps, base, args.base_db, name[:24])
+		except ValueError as exc:
+			print(f"{name}: {exc}", file=sys.stderr)
+			rc = 1
+			continue
+		rows[name] = res.manifest()
+		if not args.json:
+			print(f"{name}: {res.best.describe()}  {res.best.bytes:,} B (separate maps {res.separate.bytes:,} B)")
+		if args.output:
+			out = Path(args.output)
+			out.mkdir(parents=True, exist_ok=True)
+			(out / f"{name}.tpl").write_bytes(chanpack.to_tpl(res))
+			(out / f"{name}.json").write_text(chanpack.manifest_json(res))
+	if args.json:
+		print(json.dumps(rows, indent=2))
+	return rc
+
+
+def _chanpack(args) -> int:
+	from .core import chanpack
+	from .core.images import load_rgba
+
+	if args.material:
+		return _chanpack_sets(args)
+	if not args.channels:
+		raise SystemExit("chanpack: give NAME=IMAGE channels, or --material")
+	chans = [_chanpack_channel(s, args.db, not args.no_remap) for s in args.channels]
+	base = load_rgba(Path(args.base)) if args.base else None
+	name = args.name or Path(args.base or args.channels[0].split("=", 1)[1].split(":")[0]).stem
+	if base is not None:
+		chanpack.fit_to(chans, base.shape[1], base.shape[0])
+	try:
+		res = chanpack.pack(chans, base, args.base_db, name[:24])
+	except ValueError as exc:
+		print(f"chanpack: {exc}", file=sys.stderr)
+		return 1
+	if args.json:
+		print(chanpack.manifest_json(res))
+	else:
+		b = res.best
+		print(f"best: {b.describe()}  {b.bytes:,} B")
+		print(f"  separate maps (usual): {res.separate.describe()}  {res.separate.bytes:,} B")
+		if res.alpha_trick:
+			print(f"  AO in the colour map's alpha (PC trick): {res.alpha_trick.describe()}  {res.alpha_trick.bytes:,} B")
+		for p in b.placements:
+			where = "TEV konstant" if p.component == "K" else f"texture {p.texture} {p.component}"
+			rng = "" if (p.lo, p.hi) == (0, 255) or p.component == "K" else f", range {p.lo}..{p.hi} stretched"
+			db = "exact" if p.db == float("inf") else f"{p.db:.1f} dB"
+			print(f"  {p.channel}: {where}{rng} ({db})")
+	if args.output:
+		out = Path(args.output)
+		out.parent.mkdir(parents=True, exist_ok=True)
+		out.write_bytes(chanpack.to_tpl(res))
+		out.with_suffix(".json").write_text(chanpack.manifest_json(res))
+		if not args.json:
+			print(f"wrote {out} and {out.with_suffix('.json').name}")
 	return 0
 
 
@@ -1284,6 +1409,87 @@ def _hdr(args) -> int:
 		auto_exposure=not args.no_auto_exposure))
 
 
+def _need_output(args) -> int:
+	if not args.output:
+		print("error: -o/--output is required", file=sys.stderr)
+		return 1
+	return 0
+
+
+def _kit(args) -> int:
+	from .core import kit
+
+	if args.list:
+		rows = kit.listing()
+		if args.json:
+			print(json.dumps({"assets": rows, "bundles": kit.BUNDLES}, indent=1))
+			return 0
+		group = None
+		for r in rows:
+			if r["group"] != group:
+				group = r["group"]
+				print(f"[{group}]")
+			print(f"  {r['name']:13} {r['blend']:8} {r['wrap']:6} {r['size']:4}px  {r['help']}")
+			for k, v in r["params"].items():
+				print(f"      {k}: {v}")
+		print("bundles: " + ", ".join(f"@{k}" for k in kit.BUNDLES))
+		return 0
+	if _need_output(args):
+		return 1
+	if not args.assets:
+		print("name some assets (or @basic, all); gxbake kit --list shows them", file=sys.stderr)
+		return 1
+	args.inputs = args.assets
+	opts = _rule_opts(args, name=args.name, seed=args.seed, size=args.size, colour=args.colour,
+		spr=args.spr or None, png=args.png or None)
+	if args.max_edge is None:
+		opts.pop("max_edge")
+	if not args.no_mipmaps:	# flipbook sheets default to no mips, single images to mips
+		opts.pop("mipmaps")
+	return _run_rules(args, "kit", opts)
+
+
+def _flare(args) -> int:
+	from .core import flare
+
+	if args.list:
+		for name in flare.PRESETS:
+			f = flare.preset(name, args.aperture, args.seed)
+			print(f"  {name:11} {len(f.elements):2} elements  shapes: {', '.join(s.key for s in f.shapes)}")
+		print("  random:SEED  a different seeded flare for every SEED")
+		print("  FILE.json / FILE.toml: your own (gxbake flare --example prints one)")
+		return 0
+	if args.example:
+		print(json.dumps(flare.to_dict(flare.preset("subtle")), indent=1))
+		return 0
+	if _need_output(args):
+		return 1
+	if not args.flares:
+		print("name a preset (sun, lamp, anamorphic, scifi, subtle, random:SEED) or a definition file", file=sys.stderr)
+		return 1
+	args.inputs = args.flares
+	opts = _rule_opts(args, aperture=args.aperture, seed=args.seed, fade_edge=args.fade_edge, base_size=args.base_size,
+		spr=args.spr or None, png=args.png or None)
+	if args.max_edge is None:
+		opts.pop("max_edge")
+	if not args.no_mipmaps:
+		opts.pop("mipmaps")
+	return _run_rules(args, "flare", opts)
+
+
+def _imposter(args) -> int:
+	if _need_output(args):
+		return 1
+	args.inputs = args.models
+	opts = _rule_opts(args, layout=args.layout, yaws=args.yaws, pitches=args.pitches, grid=args.grid, frame=args.frame,
+		alpha=args.alpha, normals=args.normals or None, shade=args.shade, scale=args.scale, supersample=args.supersample,
+		gutter=args.gutter, spr=args.spr or None, png=args.png or None)
+	if args.max_edge is None:
+		opts.pop("max_edge")
+	opts["mipmaps"] = bool(args.want_mips and not args.no_mipmaps)
+	return _run_rules(args, "imposter", opts)
+
+
 def _build(args) -> int:
 	from .core import build
 
@@ -1516,10 +1722,10 @@ def _add_camera_parser(sub) -> None:
 	c.set_defaults(fn=_camera)
 
 
-def _add_auto_opts(p, max_edge: int = 256, min_db: float = 38.0) -> None:
+def _add_auto_opts(p, max_edge: int = 256, min_db: float = 38.0, out_required: bool = True) -> None:
 	from .core import autotex
 
-	p.add_argument("-o", "--output", required=True, help="folder to write into")
+	p.add_argument("-o", "--output", required=out_required, help="folder to write into")
 	p.add_argument("--min-db", type=float, default=min_db,
 		help="quality floor: the smallest format whose PSNR against the source stays above this wins")
 	p.add_argument("--max-edge", type=int, default=max_edge, help="largest texture side")
@@ -1683,6 +1889,56 @@ def _add_auto_parsers(sub) -> None:
 	h.add_argument("--roughness", type=float, default=0.0, help="sphere mode: blur, 0 (mirror) to 1 (very rough)")
 	h.add_argument("--layout", choices=skybox.LAYOUTS, default="auto", help="sphere mode: how to read the source")
 	h.set_defaults(fn=_hdr)
+
+	k = sub.add_parser("kit", help="procedural starter assets (glows, smoke, fire, snowflakes, stars, decals, noise, "
+		"ramps, fractals…) as GX textures + C header")
+	k.add_argument("assets", nargs="*", help="asset specs: glow, snowflake:style=lace,variants=4, @weather, all")
+	_add_auto_opts(k, out_required=False)
+	k.set_defaults(max_edge=None)
+	k.add_argument("--list", action="store_true", help="show every asset, its parameters and the bundles")
+	k.add_argument("--name", default="kit", help="output stem: NAME.tpl, NAME.h, NAME.kit.json")
+	k.add_argument("--seed", type=int, default=0, help="seed for every asset (an asset's own seed=N wins)")
+	k.add_argument("--size", type=int, default=0, help="frame size for every asset (default: each asset's own)")
+	k.add_argument("--colour", "--color", dest="colour", help="tint baked into every tintable asset (RRGGBB)")
+	k.add_argument("--spr", action="store_true", help="also write a GoldSrc sprite per asset")
+	k.add_argument("--png", action="store_true", help="also write each sheet as PNG (for other engines)")
+	k.set_defaults(fn=_kit)
+
+	fl = sub.add_parser("flare", help="procedural lens flares: element textures + .gcflare layout (port/gc_flare.c)")
+	fl.add_argument("flares", nargs="*", help="presets (sun, lamp, anamorphic, scifi, subtle, random:SEED) or .json/.toml")
+	_add_auto_opts(fl, out_required=False)
+	fl.set_defaults(max_edge=None)
+	fl.add_argument("--list", action="store_true", help="show the presets")
+	fl.add_argument("--example", action="store_true", help="print a definition file to start your own from")
+	fl.add_argument("--aperture", type=int, default=6, help="ghost polygon sides (aperture blades)")
+	fl.add_argument("--seed", type=int, default=0, help="seed for star bursts and random flares")
+	fl.add_argument("--fade-edge", type=float, help="fraction of the way to the screen edge over which the flare fades")
+	fl.add_argument("--base-size", type=float, help="fraction of the screen height a scale-1 element covers")
+	fl.add_argument("--spr", action="store_true", help="also write each shape as an additive GoldSrc sprite")
+	fl.add_argument("--png", action="store_true", help="also write each shape as PNG")
+	fl.set_defaults(fn=_flare)
+
+	im = sub.add_parser("imposter", help="bake models to imposter atlases (ring or octahedral) + .gcimp (port/gc_imposter.c)")
+	im.add_argument("models", nargs="+", help="model files, folders or globs, or procedural tree[:SEED] / rock[:SEED]")
+	_add_auto_opts(im, min_db=34.0)
+	im.set_defaults(max_edge=None)
+	im.add_argument("--layout", choices=("ring", "octa"), default="ring",
+		help="ring: upright views around Z; octa: hemi-octahedral grid over the upper hemisphere")
+	im.add_argument("--yaws", type=int, default=8, help="ring: views around")
+	im.add_argument("--pitches", default="0", help="ring: comma list of elevations in degrees (e.g. 0,30)")
+	im.add_argument("--grid", type=int, default=8, help="octa: views per side")
+	im.add_argument("--frame", type=int, help="frame size in texels, a power of two (default 64 ring, 32 octa)")
+	im.add_argument("--alpha", choices=("cutout", "soft"), default="cutout", help="cutout: 1-bit edges (CMPR-friendly)")
+	im.add_argument("--normals", action="store_true", help="also bake a view-space normal atlas")
+	im.add_argument("--shade", type=float, default=0.4, help="baked top-light shading, 0 (flat albedo) to 1")
+	im.add_argument("--scale", type=float, default=1.0, help="model units to GoldSrc units (OBJ and Assimp models)")
+	im.add_argument("--supersample", type=int, default=3, help="samples per texel side")
+	im.add_argument("--gutter", type=int, default=2, help="texels kept empty around each frame")
+	im.add_argument("--mipmaps", dest="want_mips", action="store_true",
+		help="build mip levels (off by default: frames share one atlas)")
+	im.add_argument("--spr", action="store_true", help="also write the first ring as an upright GoldSrc sprite")
+	im.add_argument("--png", action="store_true", help="also write the atlas as PNG")
+	im.set_defaults(fn=_imposter)
 
 	b = sub.add_parser("build", help="run a gxbake.toml/.json manifest: batch conversions under budgets, incremental")
 	b.add_argument("manifest", nargs="?", help="manifest file or folder holding gxbake.toml (default: here)")
@@ -1988,12 +2244,47 @@ def build_parser() -> argparse.ArgumentParser:
 	sq.add_argument("--skin-db", type=float, help="lossy skin formats must stay within this PSNR of RGB565 (balanced: 40)")
 	sq.add_argument("--no-yaz0", action="store_true", help="skip the (slow) Yaz0 estimate (same as --skip yaz0)")
 	sq.add_argument("--only", action="append", metavar="LIST",
-		help="only these techniques, comma-separated: trim, anim, skins, adpcm, verts, lightmaps, yaz0, dedup")
+		help="only these techniques, comma-separated: trim, anim, skins, adpcm, verts, lightmaps, yaz0, dedup, dl")
+	sq.add_argument("--dl-pos-tol", type=float, metavar="UNITS",
+		help="display lists: worst position error in model units (default 0.125; the port's GCsd allows 0.5)")
 	sq.add_argument("--skip", action="append", metavar="LIST", help="leave these techniques out (same names as --only)")
 	sq.add_argument("--match", action="append", metavar="GLOB", help="only these relative paths (repeatable)")
 	sq.add_argument("--json", action="store_true", help="print every row as JSON")
 	sq.add_argument("-v", "--verbose", action="store_true", help="list every file")
 	sq.set_defaults(fn=_squeeze)
+
+	dl = sub.add_parser("dl", help="studio models to GX display lists with the smallest vertex format per attribute (.gxdl)")
+	dl.add_argument("paths", nargs="+", help="studio .mdl files")
+	dl.add_argument("-o", "--output", help="write <name>.gxdl here (otherwise a report only)")
+	dl.add_argument("--pos-tol", type=float, default=0.125, metavar="UNITS",
+		help="worst position error in model units (default 0.125; the port's GCsd uses 0.5)")
+	dl.add_argument("--uv-tol", type=float, default=1 / 16, metavar="TEXELS", help="worst texcoord error (default 1/16)")
+	dl.add_argument("--nrm-tol", type=float, default=2.0, metavar="DEG",
+		help="worst normal error (default 2; 9 lets the engine's 256-entry octahedral table in)")
+	dl.add_argument("--normals", action="store_true", help="send normals (lit models; GCsd draws unlit)")
+	dl.add_argument("--colour", action="store_true", help="keep a vertex colour (CLR0)")
+	dl.add_argument("--no-recentre", action="store_true", help="keep positions about the model origin")
+	dl.add_argument("--no-uv-shift", action="store_true",
+		help="do not shift texcoords by whole repeats per command (for GX_CLAMP skins)")
+	dl.add_argument("--direct", action="store_true", help="no index arrays: every attribute direct")
+	dl.add_argument("--json", action="store_true", help="print the results as JSON")
+	dl.set_defaults(fn=_dl)
+
+	cp = sub.add_parser("chanpack", help="pack AO/gloss/height/mask maps (and a colour map) into the fewest GX texture bytes")
+	cp.add_argument("channels", nargs="*", metavar="NAME=IMAGE[:r|g|b|a][:invert][@DB]",
+		help="a single-channel map: its name, the image, optionally which channel of it, invert, and its own PSNR floor; "
+		"name it alpha, opacity or cutout when it is the alpha-test mask")
+	cp.add_argument("--base", metavar="IMAGE", help="the colour map, which may take one channel in its alpha")
+	cp.add_argument("--material", action="append", metavar="PATH",
+		help="find PBR sets by file name (rock_albedo, rock_ao, rock_rough, ORM …) in these files or folders and "
+		"pack each; with -o, OUT is a folder")
+	cp.add_argument("--db", type=float, default=40.0, help="PSNR floor for every channel without its own (default 40)")
+	cp.add_argument("--base-db", type=float, default=38.0, help="PSNR floor for the colour map (default 38)")
+	cp.add_argument("--no-remap", action="store_true", help="store channels as they are, without the TEV range lerp")
+	cp.add_argument("--name", default="", help="texture name prefix (default: the colour map's or first map's stem)")
+	cp.add_argument("-o", "--output", help="write the textures as a TPL (and <name>.json next to it)")
+	cp.add_argument("--json", action="store_true", help="print the manifest as JSON")
+	cp.set_defaults(fn=_chanpack)
 
 	ad = sub.add_parser("adpcm", help="encode WAV or .gcpcm audio as GameCube DSP ADPCM (.dsp, one per channel)")
 	ad.add_argument("paths", nargs="+", help=".wav or .gcpcm files")

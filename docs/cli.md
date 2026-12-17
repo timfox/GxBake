@@ -34,6 +34,8 @@ build or CI job.
 | [`lightmaps`](#gxbake-lightmaps) | pick each face's lightmap size by error and pack the atlas |
 | [`gi`](#gxbake-gi) | bake radiosity lightmaps (bounces, sky, emissive textures, AO) into a GoldSrc BSP and GX atlas pages (TPL + .gclm) |
 | [`squeeze`](#gxbake-squeeze) | measure smarter packing on a staged tree, and write what the port reads today |
+| [`dl`](#gxbake-dl) | studio models to GX display lists with the smallest vertex format per attribute (.gxdl) |
+| [`chanpack`](#gxbake-chanpack) | pack AO/gloss/height/mask maps (and a colour map) into the fewest GX texture bytes |
 | [`adpcm`](#gxbake-adpcm) | encode WAV or .gcpcm audio as GameCube DSP ADPCM (.dsp, one per channel) |
 | [`yaz0`](#gxbake-yaz0) | Yaz0-compress files (Nintendo LZ), or decompress with -d |
 | [`sky`](#gxbake-sky) | turn a panorama, cubemap cross/strip, photo or six faces into the port's sky sides |
@@ -45,6 +47,9 @@ build or CI job.
 | [`maps`](#gxbake-maps) | normal, displacement, AO and specular maps from a height picture or four lit photos (NormalMap-Online's maths, native) |
 | [`material`](#gxbake-material) | a full PBR set (albedo, normal, height, roughness, metallic, AO, specular) generated from one photo, optionally baked for GX |
 | [`hdr`](#gxbake-hdr) | EXR/HDR/PFM to tone-mapped textures, overbright lightmaps or GX sphere maps |
+| [`kit`](#gxbake-kit) | procedural starter assets (glows, smoke, fire, snowflakes, stars, decals, noise, ramps, fractals…) as GX textures + C header |
+| [`flare`](#gxbake-flare) | procedural lens flares: element textures + .gcflare layout (port/gc_flare.c) |
+| [`imposter`](#gxbake-imposter) | bake models to imposter atlases (ring or octahedral) + .gcimp (port/gc_imposter.c) |
 | [`build`](#gxbake-build) | run a gxbake.toml/.json manifest: batch conversions under budgets, incremental |
 | [`tpl`](#gxbake-tpl) | list what is in .tpl, .bti and .gxm files (and decode them to PNG) |
 | [`camera`](#gxbake-camera) | camera paths (glTF/DAE/FBX/JSON/CSV, HL1 trigger_camera) to .gcam keyframe tracks for GX |
@@ -536,8 +541,8 @@ Measure smarter packing on a staged tree, and write what the port reads today.
 
 ```
 gxbake squeeze path [--output OUTPUT] [--emit] [--preset {balanced,lossless,max}] [--min-db MIN_DB]
-    [--anim-tol UNITS] [--anim-fit DEG] [--skin-db SKIN_DB] [--no-yaz0] [--only LIST] [--skip LIST]
-    [--match GLOB] [--json] [--verbose]
+    [--anim-tol UNITS] [--anim-fit DEG] [--skin-db SKIN_DB] [--no-yaz0] [--only LIST] [--dl-pos-tol
+    UNITS] [--skip LIST] [--match GLOB] [--json] [--verbose]
 ```
 
 | Argument | Default | Description |
@@ -551,11 +556,56 @@ gxbake squeeze path [--output OUTPUT] [--emit] [--preset {balanced,lossless,max}
 | `--anim-fit DEG` |  | resample studio animation to the fewest keys within DEG degrees (0 = off; balanced: 0.5) |
 | `--skin-db SKIN_DB` |  | lossy skin formats must stay within this PSNR of RGB565 (balanced: 40) |
 | `--no-yaz0` |  | skip the (slow) Yaz0 estimate (same as --skip yaz0) |
-| `--only LIST` |  | only these techniques, comma-separated: trim, anim, skins, adpcm, verts, lightmaps, yaz0, dedup (repeatable) |
+| `--only LIST` |  | only these techniques, comma-separated: trim, anim, skins, adpcm, verts, lightmaps, yaz0, dedup, dl (repeatable) |
+| `--dl-pos-tol UNITS` |  | display lists: worst position error in model units (default 0.125; the port's GCsd allows 0.5) |
 | `--skip LIST` |  | leave these techniques out (same names as --only) (repeatable) |
 | `--match GLOB` |  | only these relative paths (repeatable) |
 | `--json` |  | print every row as JSON |
 | `-v`, `--verbose` |  | list every file |
+
+## `gxbake dl`
+
+Studio models to GX display lists with the smallest vertex format per attribute (.gxdl).
+
+```
+gxbake dl paths [paths ...] [--output OUTPUT] [--pos-tol UNITS] [--uv-tol TEXELS] [--nrm-tol DEG]
+    [--normals] [--colour] [--no-recentre] [--no-uv-shift] [--direct] [--json]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `paths` … |  | studio .mdl files |
+| `-o OUTPUT`, `--output OUTPUT` |  | write <name>.gxdl here (otherwise a report only) |
+| `--pos-tol UNITS` | `0.125` | worst position error in model units (default 0.125; the port's GCsd uses 0.5) |
+| `--uv-tol TEXELS` | `0.0625` | worst texcoord error (default 1/16) |
+| `--nrm-tol DEG` | `2.0` | worst normal error (default 2; 9 lets the engine's 256-entry octahedral table in) |
+| `--normals` |  | send normals (lit models; GCsd draws unlit) |
+| `--colour` |  | keep a vertex colour (CLR0) |
+| `--no-recentre` |  | keep positions about the model origin |
+| `--no-uv-shift` |  | do not shift texcoords by whole repeats per command (for GX_CLAMP skins) |
+| `--direct` |  | no index arrays: every attribute direct |
+| `--json` |  | print the results as JSON |
+
+## `gxbake chanpack`
+
+Pack AO/gloss/height/mask maps (and a colour map) into the fewest GX texture bytes.
+
+```
+gxbake chanpack [NAME=IMAGE[:r|g|b|a][:invert][@DB] ...] [--base IMAGE] [--material PATH] [--db DB]
+    [--base-db BASE_DB] [--no-remap] [--name NAME] [--output OUTPUT] [--json]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `NAME=IMAGE[:r|g|b|a][:invert][@DB]` … |  | a single-channel map: its name, the image, optionally which channel of it, invert, and its own PSNR floor; name it alpha, opacity or cutout when it is the alpha-test mask |
+| `--base IMAGE` |  | the colour map, which may take one channel in its alpha |
+| `--material PATH` |  | find PBR sets by file name (rock_albedo, rock_ao, rock_rough, ORM …) in these files or folders and pack each; with -o, OUT is a folder (repeatable) |
+| `--db DB` | `40.0` | PSNR floor for every channel without its own (default 40) |
+| `--base-db BASE_DB` | `38.0` | PSNR floor for the colour map (default 38) |
+| `--no-remap` |  | store channels as they are, without the TEV range lerp |
+| `--name NAME` | `` | texture name prefix (default: the colour map's or first map's stem) |
+| `-o OUTPUT`, `--output OUTPUT` |  | write the textures as a TPL (and <name>.json next to it) |
+| `--json` |  | print the manifest as JSON |
 
 ## `gxbake adpcm`
 
@@ -1022,6 +1072,111 @@ gxbake hdr inputs [inputs ...] --output OUTPUT [--min-db MIN_DB] [--max-edge MAX
 | `--pitch PITCH` |  | sphere mode: camera pitch in degrees |
 | `--roughness ROUGHNESS` |  | sphere mode: blur, 0 (mirror) to 1 (very rough) |
 | `--layout {auto,equirect,cross,strip,faces,photo}` | `auto` | sphere mode: how to read the source |
+
+## `gxbake kit`
+
+Procedural starter assets (glows, smoke, fire, snowflakes, stars, decals, noise, ramps, fractals…) as GX textures + C header.
+
+```
+gxbake kit [assets ...] [--output OUTPUT] [--min-db MIN_DB] [--max-edge MAX_EDGE] [--formats
+    FORMATS] [--no-mipmaps] [--budget SIZE] [--container {tpl,bti,gct}] [--preview DIR] [--jobs
+    JOBS] [--json] [--list] [--name NAME] [--seed SEED] [--size SIZE] [--color COLOUR] [--spr]
+    [--png]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `assets` … |  | asset specs: glow, snowflake:style=lace,variants=4, @weather, all |
+| `-o OUTPUT`, `--output OUTPUT` |  | folder to write into |
+| `--min-db MIN_DB` | `38.0` | quality floor: the smallest format whose PSNR against the source stays above this wins |
+| `--max-edge MAX_EDGE` |  | largest texture side |
+| `--formats FORMATS` |  | comma list of GX formats to allow (I4, I8, IA4, IA8, CI4, CI8, CMPR, RGB565, RGB5A3, RGBA8) |
+| `--no-mipmaps` |  | level 0 only |
+| `--budget SIZE` |  | total bytes for every texture written (e.g. 448K): formats and sizes step down where it costs least |
+| `--container {tpl,bti,gct}` |  | file format (default tpl) |
+| `--preview DIR` |  | also write each texture decoded as the GameCube samples it |
+| `-j JOBS`, `--jobs JOBS` | `1` | encode in this many processes |
+| `--json` |  | print the results as JSON |
+| `--list` |  | show every asset, its parameters and the bundles |
+| `--name NAME` | `kit` | output stem: NAME.tpl, NAME.h, NAME.kit.json |
+| `--seed SEED` |  | seed for every asset (an asset's own seed=N wins) |
+| `--size SIZE` |  | frame size for every asset (default: each asset's own) |
+| `--colour COLOUR`, `--color COLOUR` |  | tint baked into every tintable asset (RRGGBB) |
+| `--spr` |  | also write a GoldSrc sprite per asset |
+| `--png` |  | also write each sheet as PNG (for other engines) |
+
+## `gxbake flare`
+
+Procedural lens flares: element textures + .gcflare layout (port/gc_flare.c).
+
+```
+gxbake flare [flares ...] [--output OUTPUT] [--min-db MIN_DB] [--max-edge MAX_EDGE] [--formats
+    FORMATS] [--no-mipmaps] [--budget SIZE] [--container {tpl,bti,gct}] [--preview DIR] [--jobs
+    JOBS] [--json] [--list] [--example] [--aperture APERTURE] [--seed SEED] [--fade-edge FADE_EDGE]
+    [--base-size BASE_SIZE] [--spr] [--png]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `flares` … |  | presets (sun, lamp, anamorphic, scifi, subtle, random:SEED) or .json/.toml |
+| `-o OUTPUT`, `--output OUTPUT` |  | folder to write into |
+| `--min-db MIN_DB` | `38.0` | quality floor: the smallest format whose PSNR against the source stays above this wins |
+| `--max-edge MAX_EDGE` |  | largest texture side |
+| `--formats FORMATS` |  | comma list of GX formats to allow (I4, I8, IA4, IA8, CI4, CI8, CMPR, RGB565, RGB5A3, RGBA8) |
+| `--no-mipmaps` |  | level 0 only |
+| `--budget SIZE` |  | total bytes for every texture written (e.g. 448K): formats and sizes step down where it costs least |
+| `--container {tpl,bti,gct}` |  | file format (default tpl) |
+| `--preview DIR` |  | also write each texture decoded as the GameCube samples it |
+| `-j JOBS`, `--jobs JOBS` | `1` | encode in this many processes |
+| `--json` |  | print the results as JSON |
+| `--list` |  | show the presets |
+| `--example` |  | print a definition file to start your own from |
+| `--aperture APERTURE` | `6` | ghost polygon sides (aperture blades) |
+| `--seed SEED` |  | seed for star bursts and random flares |
+| `--fade-edge FADE_EDGE` |  | fraction of the way to the screen edge over which the flare fades |
+| `--base-size BASE_SIZE` |  | fraction of the screen height a scale-1 element covers |
+| `--spr` |  | also write each shape as an additive GoldSrc sprite |
+| `--png` |  | also write each shape as PNG |
+
+## `gxbake imposter`
+
+Bake models to imposter atlases (ring or octahedral) + .gcimp (port/gc_imposter.c).
+
+```
+gxbake imposter models [models ...] --output OUTPUT [--min-db MIN_DB] [--max-edge MAX_EDGE]
+    [--formats FORMATS] [--no-mipmaps] [--budget SIZE] [--container {tpl,bti,gct}] [--preview DIR]
+    [--jobs JOBS] [--json] [--layout {ring,octa}] [--yaws YAWS] [--pitches PITCHES] [--grid GRID]
+    [--frame FRAME] [--alpha {cutout,soft}] [--normals] [--shade SHADE] [--scale SCALE]
+    [--supersample SUPERSAMPLE] [--gutter GUTTER] [--mipmaps] [--spr] [--png]
+```
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `models` … |  | model files, folders or globs, or procedural tree[:SEED] / rock[:SEED] |
+| `-o OUTPUT`, `--output OUTPUT` |  | **Required.** folder to write into |
+| `--min-db MIN_DB` | `34.0` | quality floor: the smallest format whose PSNR against the source stays above this wins |
+| `--max-edge MAX_EDGE` |  | largest texture side |
+| `--formats FORMATS` |  | comma list of GX formats to allow (I4, I8, IA4, IA8, CI4, CI8, CMPR, RGB565, RGB5A3, RGBA8) |
+| `--no-mipmaps` |  | level 0 only |
+| `--budget SIZE` |  | total bytes for every texture written (e.g. 448K): formats and sizes step down where it costs least |
+| `--container {tpl,bti,gct}` |  | file format (default tpl) |
+| `--preview DIR` |  | also write each texture decoded as the GameCube samples it |
+| `-j JOBS`, `--jobs JOBS` | `1` | encode in this many processes |
+| `--json` |  | print the results as JSON |
+| `--layout {ring,octa}` | `ring` | ring: upright views around Z; octa: hemi-octahedral grid over the upper hemisphere |
+| `--yaws YAWS` | `8` | ring: views around |
+| `--pitches PITCHES` | `0` | ring: comma list of elevations in degrees (e.g. 0,30) |
+| `--grid GRID` | `8` | octa: views per side |
+| `--frame FRAME` |  | frame size in texels, a power of two (default 64 ring, 32 octa) |
+| `--alpha {cutout,soft}` | `cutout` | cutout: 1-bit edges (CMPR-friendly) |
+| `--normals` |  | also bake a view-space normal atlas |
+| `--shade SHADE` | `0.4` | baked top-light shading, 0 (flat albedo) to 1 |
+| `--scale SCALE` | `1.0` | model units to GoldSrc units (OBJ and Assimp models) |
+| `--supersample SUPERSAMPLE` | `3` | samples per texel side |
+| `--gutter GUTTER` | `2` | texels kept empty around each frame |
+| `--mipmaps` |  | build mip levels (off by default: frames share one atlas) |
+| `--spr` |  | also write the first ring as an upright GoldSrc sprite |
+| `--png` |  | also write the atlas as PNG |
 
 ## `gxbake build`
 

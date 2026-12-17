@@ -28,7 +28,7 @@ from . import dmx
 
 PARTICLE_EXTENSIONS = {".pcf", ".vpcf_c"}
 SPR_NORMAL, SPR_ADDITIVE, SPR_INDEXALPHA, SPR_ALPHATEST = 0, 1, 2, 3
-SPR_VP_PARALLEL = 2
+SPR_VP_PARALLEL_UPRIGHT, SPR_VP_PARALLEL = 0, 2
 _SHEET = b"\x10\0\0"
 MAX_FRAMES = 64
 
@@ -198,8 +198,9 @@ def _fit(img: np.ndarray, max_edge: int) -> np.ndarray:
 		Image.Resampling.LANCZOS))
 
 
-def sprite_bytes(frames: list[np.ndarray], additive: bool, max_edge: int = 128) -> tuple[bytes, int]:
-	"""RGBA frames → a Half-Life v2 parallel sprite sharing one palette; returns (bytes, texture format)."""
+def sprite_bytes(frames: list[np.ndarray], additive: bool, max_edge: int = 128,
+		orientation: int = SPR_VP_PARALLEL) -> tuple[bytes, int]:
+	"""RGBA frames → a Half-Life v2 sprite (parallel by default) sharing one palette; returns (bytes, texture format)."""
 	from .models import quantize_skin
 	from .quake import _hl_header
 
@@ -236,7 +237,7 @@ def sprite_bytes(frames: list[np.ndarray], additive: bool, max_edge: int = 128) 
 		for f in frames:
 			indices.append(flat[y:y + f.shape[0], :f.shape[1]])
 			y += f.shape[0]
-	out = bytearray(_hl_header(SPR_VP_PARALLEL, fmt, math.hypot(w / 2, h / 2), w, h, len(frames), 0.0, 0, palette))
+	out = bytearray(_hl_header(orientation, fmt, math.hypot(w / 2, h / 2), w, h, len(frames), 0.0, 0, palette))
 	for ix in indices:
 		fh, fw = ix.shape
 		out += struct.pack("<iiiii", 0, -(fw // 2), fh // 2, fw, fh) + np.ascontiguousarray(ix).tobytes()

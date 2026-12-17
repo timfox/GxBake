@@ -71,6 +71,16 @@ Manifest (TOML or JSON), paths relative to the manifest:
 	rad = "lights.rad"      # texture lights
 	ao = 0.5                # ambient occlusion on indirect and sky light
 	budget = "800K"         # per map; each map is its own group
+	[[chanpack]]            # colour map + AO/gloss/height/masks → the fewest GX texture bytes (.tpl + .json)
+	inputs = ["materials/*_albedo.png"]   # one material per colour map
+	channels = { ao = "{name}_ao.png", gloss = "{name}_rough.png:invert", height = "{name}_height.png@36" }
+	strip = "_albedo"       # cut from the colour map's stem to get {name}
+	db = 40                 # floor for every channel without its own @DB
+	base_db = 38
+	[[dl]]                  # static studio models → .gxdl display lists, smallest vertex format per attribute
+	inputs = ["gc_studio/*.mdl"]
+	pos_tol = 0.125         # model units (the port's GCsd: 0.5); uv_tol (texels), nrm_tol (degrees)
+	normals = false
 
 Lightmap atlases are per map (the port loads one map's at a time), so every
 BSP of a [[gi]] rule is placed against its own budget, default 800 KiB.
@@ -83,6 +93,7 @@ import glob
 import hashlib
 import json
 import re
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -94,7 +105,8 @@ from .budget import parse_size
 
 STATE_FILE = ".gxbake-build.json"
 CONTAINERS = ("tpl", "bti", "gct")
-RULE_KINDS = ("textures", "pbr", "maps", "material", "hdr", "sphere", "sky", "camera", "gi", "intro")
+RULE_KINDS = ("textures", "pbr", "maps", "material", "hdr", "sphere", "sky", "camera", "gi", "intro", "chanpack", "dl",
+	"kit", "flare", "imposter")
 GI_BUDGET = "800K"	# the port's lightmap atlas window (vid_gamecube.c GC_PackCapLightmapAtlas)
 
 
@@ -743,8 +755,97 @@ def intro_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path
 		info={"clips": [str(f) for f in files]})]
 
 
+def kit_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	from .procrules import kit_units as make
+
+	return make(rule, root, out, defaults, preview)
+
+
+def flare_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	from .procrules import flare_units as make
+
+	return make(rule, root, out, defaults, preview)
+
+
+def imposter_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	from .procrules import imposter_units as make
+
+	return make(rule, root, out, defaults, preview)
+
+
+def chanpack_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	"""One unit per colour map (or per rule when it has only channels): packed now, written as
+	<name>.tpl + <name>.json. The bytes are fixed: chanpack already picked the smallest layout."""
+	from . import chanpack
+	from .images import load_rgba
+
+	g = {**rule.options}
+	chans = g.get("channels") or {}
+	if not chans:
+		raise ValueError("a [[chanpack]] rule needs channels = { ao = \"{name}_ao.png\", ... }")
+	strip = g.get("strip", "")
+	db, base_db, remap = float(g.get("db", 40.0)), float(g.get("base_db", 38.0)), bool(g.get("remap", True))
+	units = []
+	for f, _b in expand(rule.inputs, root):
+		name = f.stem[:-len(strip)] if strip and f.stem.endswith(strip) else f.stem
+		base = load_rgba(f)
+		maps, used = [], [f]
+		for cname, tmpl in chans.items():
+			spec = str(tmpl).replace("{name}", name)
+			path = Path(spec.split("@")[0].split(":")[0])
+			path = path if path.is_absolute() else f.parent / path
+			if not path.is_file():
+				continue	# a material without that map just has one channel fewer
+			maps.append(chanpack.load_channel(cname, str(path) + spec[len(spec.split("@")[0].split(":")[0]):], db, remap))
+			used.append(path)
+		chanpack.fit_to(maps, base.shape[1], base.shape[0])
+		res = chanpack.pack(maps, base, base_db, safe_name(name, 24))
+		blob, man = chanpack.to_tpl(res), chanpack.manifest_json(res)
+		tname = safe_name(name)
+
+		def write_cp(placed, blob=blob, man=man, tname=tname):
+			return [_save(out / f"{tname}.tpl", blob, "tpl"), _save(out / f"{tname}.json", man.encode(), "json")]
+
+		units.append(Unit("chanpack", tname, [], write_cp, used, fixed_bytes=res.best.bytes,
+			notes=[f"{res.best.describe()}: {res.best.bytes} B (separate maps {res.separate.bytes} B)"],
+			info=res.manifest()))
+	return units
+
+
+def dl_units(rule: Rule, root: Path, out: Path, defaults: dict, preview: Path | None = None) -> list[Unit]:
+	"""Static studio models → <name>.gxdl."""
+	from . import gxdl, squeeze
+
+	g = {**rule.options}
+	opts = gxdl.DLOptions(pos_tol=float(g.get("pos_tol", 0.125)), uv_tol=float(g.get("uv_tol", 1 / 16)),
+		nrm_tol=float(g.get("nrm_tol", 2.0)), recentre=bool(g.get("recentre", True)),
+		uv_shift=bool(g.get("uv_shift", True)), allow_index=bool(g.get("index", True)))
+	units = []
+	for f, _b in expand(rule.inputs, root, {".mdl"}):
+		data = f.read_bytes()
+		if data[:4] != b"IDST" or struct.unpack_from("<i", data, 204)[0] <= 0:
+			continue	# texture-only companions (<name>t.mdl) have no geometry
+		try:
+			model = gxdl.studio_dl_model(data, with_colour=bool(g.get("colour", False)),
+				with_normals=bool(g.get("normals", False)), skins_from=squeeze._dl_texture_source(f, data))
+		except (ValueError, struct.error, IndexError):
+			continue
+		packed = gxdl.pack(model, opts)
+		err = gxdl.max_errors(model, packed)
+		name = f.stem
+
+		def write_dl(placed, blob=packed.blob, name=name):
+			return [_save(out / f"{name}.gxdl", blob, "gxdl")]
+
+		units.append(Unit("dl", name, [], write_dl, [f], fixed_bytes=packed.total,
+			notes=[f"{packed.vertex_bytes} B/vertex ({packed.describe()}); GCsd {gxdl.gcsd_bytes(model)} B; "
+				f"worst position error {err['pos']:.3g}"]))
+	return units
+
+
 BUILDERS = {"textures": texture_units, "pbr": pbr_units, "maps": maps_units, "material": material_units, "hdr": hdr_units, "sphere": sphere_units, "sky": sky_units,
-	"camera": camera_units, "gi": gi_units, "intro": intro_units}
+	"camera": camera_units, "gi": gi_units, "intro": intro_units, "chanpack": chanpack_units, "dl": dl_units,
+	"kit": kit_units, "flare": flare_units, "imposter": imposter_units}
 
 
 # -- placing and writing ------------------------------------------------------------------------------
@@ -824,6 +925,10 @@ def _fingerprint(rule: Rule, root: Path, settings: dict) -> str:
 		if v:
 			vs = [v] if isinstance(v, str) else list(v)
 			extra += [x.split("=", 1)[-1] if key in ("model", "models") else x for x in vs]
+	if rule.kind == "chanpack":	# the channel maps sit next to the colour maps
+		for tmpl in (rule.options.get("channels") or {}).values():
+			for raw in rule.inputs:
+				extra.append(str(Path(raw).parent / str(tmpl).split("@")[0].split(":")[0].replace("{name}", "*")))
 	for raw in rule.inputs + extra:
 		p = Path(raw)
 		p = p if p.is_absolute() else root / p
@@ -991,4 +1096,30 @@ container = "tpl"    # tpl | bti | gct
 # ao = 0.5
 # budget = "800K"      # per map (the port's lightmap window)
 # texlights = { "~light1" = "255 255 220 800" }
+
+# [[chanpack]]         # colour map + AO/gloss/height/masks in the fewest GX texture bytes (.tpl + .json)
+# inputs = ["materials/*_albedo.png"]
+# strip = "_albedo"    # {name} = the colour map's stem without this
+# channels = { ao = "{name}_ao.png", gloss = "{name}_rough.png:invert", height = "{name}_height.png@36" }
+# db = 40
+
+# [[dl]]               # static studio models as .gxdl display lists (smallest vertex format per attribute)
+# inputs = ["gc_studio/*.mdl"]
+# pos_tol = 0.125      # model units; the port's GCsd allows 0.5
+
+# [[kit]]              # procedural starter assets: one kit.tpl + kit.h + kit.kit.json (gxbake kit --list)
+# inputs = ["@basic", "snowflake:style=lace,variants=4", "fire"]
+# seed = 1
+# spr = true           # also GoldSrc sprites
+
+# [[flare]]            # lens flares: NAME.tpl + NAME.gcflare (port/gc_flare.c draws them)
+# inputs = ["sun", "anamorphic", "flares/custom.json"]
+# aperture = 6         # ghost polygon sides
+
+# [[imposter]]         # far-LOD billboards: NAME.tpl atlas + NAME.gcimp (port/gc_imposter.c)
+# inputs = ["props/tree*.obj", "tree:3"]
+# layout = "ring"      # ring (upright, yaws x pitches) | octa (hemi-octahedral grid)
+# yaws = 8
+# pitches = [0, 30]
+# frame = 64
 '''
