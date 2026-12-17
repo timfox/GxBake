@@ -531,6 +531,9 @@ class MainWindow(QMainWindow):
 		self.a_dl = act("Display Lists", self.build_display_lists, None,
 			"Write the selected studio models as .gxdl display lists to <output>/gc_dl/: each vertex attribute "
 			"const, direct or indexed, in the smallest type and fixed-point shift within tolerance")
+		self.a_dl_ao = act("Display Lists + AO", lambda *_: self.build_display_lists(ao=0.8), None,
+			"As Display Lists, with ambient occlusion ray-cast per vertex and baked into the vertex colour "
+			"(draw with GX_MODULATE); about one byte a vertex more")
 		self.a_chanpack = act("Pack Channels…", self.pack_channels, None,
 			"Pick a folder of PBR maps (rock_albedo, rock_ao, rock_rough, ORM …): each material's colour, AO, "
 			"gloss, height and masks go into the fewest GX texture bytes, written to <output>/chanpack/")
@@ -929,7 +932,7 @@ class MainWindow(QMainWindow):
 				continue
 			self.log(f"Extracted {len(written)} files from {a.name} to {dest}")
 
-	def build_display_lists(self):
+	def build_display_lists(self, ao: float = 0.0):
 		from ..core import gxdl, squeeze
 
 		assets = [a for a in self._selected_assets() if a.kind == Kind.MDL]
@@ -942,7 +945,9 @@ class MainWindow(QMainWindow):
 			data = a.path.read_bytes()
 			try:
 				model = gxdl.studio_dl_model(data, skins_from=squeeze._dl_texture_source(a.path, data))
-				packed = gxdl.pack(model)
+				if ao > 0:
+					model = gxdl.with_ao(model, strength=ao)
+				packed = gxdl.pack(model, modulate=ao > 0)
 				err = gxdl.max_errors(model, packed)
 			except (OSError, ValueError, struct.error, IndexError) as exc:
 				self.log(f"Display list of {a.name} failed: {exc}")
@@ -950,7 +955,8 @@ class MainWindow(QMainWindow):
 			(out / f"{a.path.stem}.gxdl").write_bytes(packed.blob)
 			before = gxdl.gcsd_bytes(model)
 			self.log(f"{a.name}: {err['triangles']} triangles, {packed.total:,} B (GCsd {before:,} B), "
-				f"{packed.vertex_bytes} B/vertex: {packed.describe()}; positions within {err['pos']:.3g}")
+				f"{packed.vertex_bytes} B/vertex: {packed.describe()}; positions within {err['pos']:.3g}"
+				+ ("; AO in CLR0, draw with GX_MODULATE" if ao > 0 else ""))
 
 	def pack_channels(self, folder: str | None = None):
 		from ..core import chanpack, pbr
@@ -1101,4 +1107,5 @@ class MainWindow(QMainWindow):
 		self.a_convert_all.setEnabled(has and not self.busy)
 		self.a_lumps.setEnabled(sel and not self.busy)
 		self.a_dl.setEnabled(sel and not self.busy)
+		self.a_dl_ao.setEnabled(sel and not self.busy)
 		self.a_chanpack.setEnabled(not self.busy)

@@ -218,6 +218,9 @@ def test_display_lists_and_channel_packing_actions(tmp_path):
 	assert w.a_dl.isEnabled()
 	w.build_display_lists()
 	assert (tmp_path / "out/gc_dl/guy.gxdl").read_bytes()[:4] == b"GXDL", w.log_view.toPlainText()
+	w.a_dl_ao.trigger()
+	assert "GX_MODULATE" in w.log_view.toPlainText()
+	assert (tmp_path / "out/gc_dl/guy.gxdl").read_bytes()[10:12] == b"\x00\x01"
 	w.pack_channels(str(mats))
 	assert (tmp_path / "out/chanpack/rock.tpl").is_file(), w.log_view.toPlainText()
 	w.close()

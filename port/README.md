@@ -56,6 +56,8 @@ Studio vertices are transformed on the CPU in `R_StudioDrawPoints` (`ref/gx/r_st
 2. Instead of `R_GXStudioDLSetupVtx`'s fixed `GX_VTXFMT6` layout, call `gc_dl_setup(&dl, oct_table)`. It sets each attribute's `GX_SetVtxDesc`, `GX_SetVtxAttrFmt` and `GX_SetArray`. Pass the engine's 256 × s8[3] octahedral normal table (frac 6) only if the pack has normals with the oct flag.
 3. Add `dl.offset` to the model matrix's translation (positions were recentred), then `gc_dl_draw(&dl, i)` for each batch, binding `dl.batch[i].material`'s skin first, as GCsd's batches do.
 4. A const colour has already been set as the channel's material colour; keep the channel on `GX_SRC_REG` for the material colour.
+5. Version 2 packs can hold 8-bit index windows: `gc_dl_draw` re-points each windowed attribute's `GX_SetArray` (and calls `GX_InvVtxCache`) before each batch, so nothing changes for the caller. `gc_dl_array(&dl, batch, attr, &entries)` gives a window's array for CPU work.
+6. If `dl.flags & GC_DL_MODULATE`, the colour carries baked ambient occlusion: set the TEV stage to `GX_MODULATE` (texture × vertex colour) and the colour channel's source to `GX_SRC_VTX` with lighting off.
 
 `gc_dl_walk` checks one batch on the CPU (triangle count and every index in range), which is cheap enough for a debug build to run once at load.
 

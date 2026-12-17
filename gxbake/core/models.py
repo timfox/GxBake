@@ -1077,6 +1077,7 @@ def studio_meshes(raw: bytes) -> list[dict]:
 	vertbone = np.frombuffer(raw, np.uint8, nverts, vertinfo_off).astype(np.int64)
 	verts = np.frombuffer(raw, np.float32, nverts * 3, verts_off).reshape(-1, 3)
 	norms = np.frombuffer(raw, np.float32, nnorms * 3, norms_off).reshape(-1, 3)
+	normbone = np.frombuffer(raw, np.uint8, nnorms, _ni).astype(np.int64) if nnorms else np.zeros(0, np.int64)
 	out = []
 	for i in range(nmesh):
 		_ntri, tri_off, skin, _nn, _ns = struct.unpack_from("<5i", raw, mesh_off + i * _MESH)
@@ -1098,7 +1099,7 @@ def studio_meshes(raw: bytes) -> list[dict]:
 					tris.append((cmd[k], cmd[k + 1], cmd[k + 2]))
 				else:
 					tris.append((cmd[k + 1], cmd[k], cmd[k + 2]))
-		out.append({"skin": skin, "tris": tris, "verts": verts, "norms": norms, "vertbone": vertbone})
+		out.append({"skin": skin, "tris": tris, "verts": verts, "norms": norms, "vertbone": vertbone, "normbone": normbone})
 	return out
 
 

@@ -807,7 +807,9 @@ def _dl(args) -> int:
 		try:
 			model = gxdl.studio_dl_model(data, with_colour=args.colour, with_normals=args.normals,
 				skins_from=squeeze._dl_texture_source(p, data))
-			packed = gxdl.pack(model, opts)
+			if args.ao:
+				model = gxdl.with_ao(model, strength=args.ao, rays=args.ao_rays, reach=args.ao_reach)
+			packed = gxdl.pack(model, opts, modulate=bool(args.ao))
 			err = gxdl.max_errors(model, packed)
 		except (ValueError, struct.error, IndexError) as exc:
 			print(f"{p.name}: {exc}", file=sys.stderr)
@@ -827,6 +829,8 @@ def _dl(args) -> int:
 			saved = 1 - packed.total / before if before else 0
 			print(f"{p.name}: {err['triangles']} triangles, GCsd {before:,} B → {packed.total:,} B ({saved:.0%} smaller)")
 			print(f"  {packed.vertex_bytes} B/vertex (GCsd 8): {packed.describe()}")
+			if args.ao:
+				print("  AO baked into CLR0: draw with GX_MODULATE")
 			print(f"  worst error: positions {err['pos']:.3g} units, texcoords {err['tex']:.3g} texel"
 				+ (f", normals {err['nrm']:.2f}°" if args.normals else ""))
 	if args.json:
@@ -2236,6 +2240,11 @@ def build_parser() -> argparse.ArgumentParser:
 		help="worst normal error (default 2; 9 lets the engine's 256-entry octahedral table in)")
 	dl.add_argument("--normals", action="store_true", help="send normals (lit models; GCsd draws unlit)")
 	dl.add_argument("--colour", action="store_true", help="keep a vertex colour (CLR0)")
+	dl.add_argument("--ao", type=float, nargs="?", const=1.0, metavar="STRENGTH",
+		help="bake ambient occlusion into the vertex colour (draw with GX_MODULATE); STRENGTH 0..1, default 1")
+	dl.add_argument("--ao-rays", type=int, default=48, help="rays per vertex for --ao (default 48)")
+	dl.add_argument("--ao-reach", type=float, default=0.2,
+		help="AO ray length as a fraction of the model's size (default 0.2; whole scenes want ~0.03)")
 	dl.add_argument("--no-recentre", action="store_true", help="keep positions about the model origin")
 	dl.add_argument("--no-uv-shift", action="store_true",
 		help="do not shift texcoords by whole repeats per command (for GX_CLAMP skins)")
